@@ -4,10 +4,11 @@ import { Select as SelectPrimitive } from 'radix-ui'
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CalendarDays, ChevronDown, LayoutGrid, NotebookPen, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
-import { FieldShell, submitHandler, useAppForm } from '@/components/form/form'
-import { amountString, dateString } from '@/components/form/validators'
+import { FieldShell, submitHandler, useAppForm, type SelectOption } from '@/components/form/form'
+import { amountString, dateString, firstError } from '@/components/form/validators'
 import { IconBadge } from '@/components/shared/icon-badge'
-import { ACCOUNT_TYPE_ICONS, PAYMENT_METHOD_ICONS, getIcon } from '@/components/shared/icons'
+import { getIcon } from '@/components/shared/icons'
+import { accountOptions, methodOptions } from '@/components/shared/picker-options'
 import { Input, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/misc'
 import { Segmented } from '@/components/ui/segmented'
@@ -16,11 +17,13 @@ import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } 
 import { TRANSACTION_TYPES, type Account, type Category, type Transaction, type TransactionType } from '@/db/schema'
 import { useRefData } from '@/features/data/ref-data'
 import { useRecentTransactions } from '@/features/data/queries'
-import { formatRelativeDay, toISODate } from '@/lib/dates'
+import { formatRelativeDay, toISODate, toISODateTime } from '@/lib/dates'
+import { runAction } from '@/lib/report-error'
 import { useIsCoarsePointer } from '@/lib/use-media-query'
 import { amountToInput, cn, parseAmount } from '@/lib/utils'
 import { AmountKeypad, applyAmountKey, formatAmountDisplay } from './amount-keypad'
 import { createTransaction, deleteTransaction, updateTransaction, type TransactionInput } from './api'
+import { normalizeTime, parseRememberedDefaults, parseTags, resolveEntryDefaults, type RememberedDefaults } from './entry-defaults'
 
 // ---------------------------------------------------------------------------------------------
 // Public API
@@ -102,11 +105,10 @@ const txFormSchema = z
 type TxFormValues = z.input<typeof txFormSchema>
 
 const DEFAULTS_KEY = 'finzo-tx-defaults'
-type RememberedDefaults = Partial<Record<TransactionType, { paymentMethodId: string; accountId: string }>>
 
 function readDefaults(): RememberedDefaults {
   try {
-    return JSON.parse(localStorage.getItem(DEFAULTS_KEY) ?? '{}') as RememberedDefaults
+    return parseRememberedDefaults(localStorage.getItem(DEFAULTS_KEY))
   } catch {
     return {}
   }
@@ -116,36 +118,42 @@ function rememberDefaults(type: TransactionType, paymentMethodId: string, accoun
   try {
     localStorage.setItem(DEFAULTS_KEY, JSON.stringify({ ...readDefaults(), [type]: { paymentMethodId, accountId } }))
   } catch {
-    // ignore
+    // storage unavailable — defaults just aren't remembered
   }
 }
 
-const pad = (n: number) => String(n).padStart(2, '0')
+interface KnownIds {
+  /** Active (non-archived) ids — valid for new entries. */
+  accountIds: ReadonlySet<string>
+  methodIds: ReadonlySet<string>
+  /** Every stored id — valid when editing or duplicating an existing record. */
+  allAccountIds: ReadonlySet<string>
+  allMethodIds: ReadonlySet<string>
+}
 
-function initialValues(options: TransactionSheetOptions): TxFormValues {
+function initialValues(options: TransactionSheetOptions, known: KnownIds): TxFormValues {
   const base = options.transaction
   const type = base?.type ?? options.type ?? 'expense'
-  const now = new Date()
   const keepDate = options.mode === 'edit' && base
-  const remembered = readDefaults()[type]
+  const now = toISODateTime(new Date())
+  const defaults = resolveEntryDefaults(type, readDefaults(), known)
   const p = options.preset ?? {}
+  // Never carry a reference to an account/method that no longer exists into the form.
+  const existing = (id: string | null | undefined, ids: ReadonlySet<string>) => (id && ids.has(id) ? id : '')
   return {
     type,
     amount: amountToInput(p.amount ?? base?.amount),
     title: p.title ?? base?.title ?? '',
     categoryId: p.categoryId ?? base?.categoryId ?? '',
-    date: keepDate ? base.date.slice(0, 10) : toISODate(now),
-    time: keepDate ? base.date.slice(11, 16) : `${pad(now.getHours())}:${pad(now.getMinutes())}`,
-    paymentMethodId: p.paymentMethodId ?? base?.paymentMethodId ?? remembered?.paymentMethodId ?? (type === 'income' ? 'pm-bank' : 'pm-upi'),
-    accountId: p.accountId ?? base?.accountId ?? remembered?.accountId ?? '',
-    toAccountId: p.toAccountId ?? base?.toAccountId ?? '',
+    date: keepDate ? base.date.slice(0, 10) : now.slice(0, 10),
+    time: keepDate ? base.date.slice(11, 16) : now.slice(11, 16),
+    paymentMethodId: existing(p.paymentMethodId ?? base?.paymentMethodId, known.allMethodIds) || (base ? '' : defaults.paymentMethodId),
+    accountId: existing(p.accountId ?? base?.accountId, known.allAccountIds) || (base ? '' : defaults.accountId),
+    toAccountId: existing(p.toAccountId ?? base?.toAccountId, known.allAccountIds),
     notes: p.notes ?? base?.notes ?? '',
     tagsText: base?.tags.join(', ') ?? '',
   }
 }
-
-const parseTags = (text: string) =>
-  Array.from(new Set(text.split(',').map((t) => t.trim().replace(/^#/, '')).filter(Boolean))).slice(0, 10)
 
 /** Payment method implied by an account type. */
 const METHOD_FOR_ACCOUNT: Partial<Record<Account['type'], string>> = {
@@ -175,8 +183,15 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
     () => !!(options.transaction?.notes || options.transaction?.tags.length),
   )
 
+  const known: KnownIds = {
+    accountIds: new Set(accounts.filter((a) => !a.archived).map((a) => a.id)),
+    methodIds: new Set(paymentMethods.filter((m) => !m.archived).map((m) => m.id)),
+    allAccountIds: new Set(accountMap.keys()),
+    allMethodIds: new Set(paymentMethodMap.keys()),
+  }
+
   const form = useAppForm({
-    defaultValues: initialValues(options),
+    defaultValues: initialValues(options, known),
     validators: { onChange: txFormSchema },
     onSubmit: async ({ value }) => {
       const amount = parseAmount(value.amount)
@@ -190,7 +205,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
         amount,
         title: value.title.trim() || fallbackTitle,
         categoryId: isTransfer ? null : value.categoryId || null,
-        date: `${value.date}T${value.time || '12:00'}`,
+        date: `${value.date}T${normalizeTime(value.time)}`,
         paymentMethodId: value.paymentMethodId || null,
         accountId: value.accountId || null,
         toAccountId: isTransfer ? value.toAccountId || null : null,
@@ -204,7 +219,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
       } else {
         const tx = await createTransaction(input)
         toast.success(`${TYPE_META[value.type].noun} of ${money.format(amount)} saved`, {
-          action: { label: 'Undo', onClick: () => void deleteTransaction(tx.id) },
+          action: { label: 'Undo', onClick: () => runAction(() => deleteTransaction(tx.id)) },
         })
       }
       onDone()
@@ -215,8 +230,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
   const amountRaw = useSelector(form.store, (s) => s.values.amount)
   const meta = TYPE_META[type]
 
-  const activeAccounts = accounts.filter((a) => !a.archived || a.id === options.transaction?.accountId)
-  const activeMethods = paymentMethods.filter((m) => !m.archived || m.id === options.transaction?.paymentMethodId)
+  const activeAccounts = accounts.filter((a) => !a.archived)
 
   // Categories of the current kind, most-used first.
   const usage = new Map<string, number>()
@@ -248,8 +262,8 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
     }
   }
 
-  const accountOptions = activeAccounts.map((a) => ({ value: a.id, label: accountLabel(a), icon: ACCOUNT_TYPE_ICONS[a.type] }))
-  const methodOptions = activeMethods.map((m) => ({ value: m.id, label: m.name, icon: PAYMENT_METHOD_ICONS[m.kind] }))
+  const accountChoices = accountOptions(accounts, [options.transaction?.accountId, options.transaction?.toAccountId])
+  const methodChoices = methodOptions(paymentMethods, [options.transaction?.paymentMethodId])
 
   return (
     <form onSubmit={submitHandler(form)} className="flex min-h-0 flex-1 flex-col" noValidate>
@@ -282,7 +296,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
         {/* Amount */}
         <form.Field name="amount">
           {(field) => {
-            const error = field.state.meta.isTouched ? fieldError(field.state.meta.errors) : undefined
+            const error = field.state.meta.isTouched ? firstError(field.state.meta.errors) : undefined
             return (
               <div className="flex flex-col items-center pt-2 pb-1">
                 <div className={cn('flex max-w-full items-baseline justify-center gap-1.5 font-semibold tracking-tight', meta.className)}>
@@ -334,7 +348,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
         {type !== 'transfer' ? (
           <form.Field name="categoryId">
             {(field) => {
-              const error = field.state.meta.isTouched ? fieldError(field.state.meta.errors) : undefined
+              const error = field.state.meta.isTouched ? firstError(field.state.meta.errors) : undefined
               return (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -366,11 +380,11 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
           <div className="grid grid-cols-2 gap-3">
             <form.AppField name="accountId">
               {(field) => (
-                <field.SelectField label="From" placeholder="Account" options={accountOptions.map(withIcon)} />
+                <field.SelectField label="From" placeholder="Account" options={accountChoices} />
               )}
             </form.AppField>
             <form.AppField name="toAccountId">
-              {(field) => <field.SelectField label="To" placeholder="Account" options={accountOptions.map(withIcon)} />}
+              {(field) => <field.SelectField label="To" placeholder="Account" options={accountChoices} />}
             </form.AppField>
           </div>
         )}
@@ -407,7 +421,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
                 value={field.state.value}
                 placeholder="Method"
                 fallbackIcon={Wallet}
-                options={methodOptions}
+                options={methodChoices}
                 onChange={onMethodChange}
               />
             )}
@@ -421,7 +435,7 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
                   value={field.state.value}
                   placeholder="Account"
                   fallbackIcon={Wallet}
-                  options={accountOptions}
+                  options={accountChoices}
                   onChange={onAccountChange}
                   allowNone="No account"
                 />
@@ -442,9 +456,11 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
 
         {showDetails && (
           <div className="grid gap-3 rounded-2xl border bg-surface/40 p-3.5 animate-in fade-in-0 slide-in-from-top-1">
-            <div className="grid grid-cols-2 gap-3">
-              <form.AppField name="date">{(field) => <field.DateField label="Date" />}</form.AppField>
+            <div className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3">
               <form.AppField name="time">{(field) => <field.DateField label="Time" type="time" />}</form.AppField>
+              <form.AppField name="tagsText">
+                {(field) => <field.TextField label="Tags" placeholder="e.g. trip-goa, work" autoCapitalize="none" />}
+              </form.AppField>
             </div>
             <form.Field name="notes">
               {(field) => (
@@ -458,11 +474,6 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
                 </FieldShell>
               )}
             </form.Field>
-            <form.AppField name="tagsText">
-              {(field) => (
-                <field.TextField label="Tags" placeholder="e.g. trip-goa, work" description="Separate tags with commas" />
-              )}
-            </form.AppField>
           </div>
         )}
       </SheetBody>
@@ -495,22 +506,6 @@ function TransactionForm({ options, onDone }: { options: TransactionSheetOptions
 
 const chipClass =
   'relative inline-flex h-9 items-center gap-1.5 rounded-full border bg-card px-3 text-[13px] font-medium shadow-xs transition-colors hover:bg-accent focus-within:ring-[3px] focus-within:ring-ring/40 outline-none'
-
-function fieldError(errors: readonly unknown[]): string | undefined {
-  const e = errors.find(Boolean)
-  if (!e) return undefined
-  if (typeof e === 'string') return e
-  return (e as { message?: string }).message
-}
-
-function accountLabel(a: Account) {
-  return a.lastFour ? `${a.name} ••${a.lastFour}` : a.name
-}
-
-function withIcon(o: { value: string; label: string; icon: React.ComponentType<{ className?: string }> }) {
-  const Icon = o.icon
-  return { value: o.value, label: o.label, icon: <Icon className="size-4 text-muted-foreground" /> }
-}
 
 function CategoryChooser({
   categories,
@@ -590,17 +585,16 @@ function ChipSelect({
   ariaLabel: string
   value: string
   placeholder: string
-  options: { value: string; label: string; icon: React.ComponentType<{ className?: string }> }[]
+  options: readonly SelectOption[]
   onChange: (value: string) => void
   fallbackIcon: React.ComponentType<{ className?: string }>
   allowNone?: string
 }) {
   const selected = options.find((o) => o.value === value)
-  const Icon = selected?.icon ?? FallbackIcon
   return (
     <SelectPrimitive.Root value={value || '__none__'} onValueChange={(v) => onChange(v === '__none__' ? '' : v)}>
       <SelectPrimitive.Trigger aria-label={ariaLabel} className={cn(chipClass, !selected && 'text-muted-foreground')}>
-        <Icon className="size-4 text-muted-foreground" />
+        {selected?.icon ?? <FallbackIcon className="size-4 text-muted-foreground" />}
         <span className="max-w-[9rem] truncate">{selected?.label ?? placeholder}</span>
         <ChevronDown className="size-3.5 opacity-50" />
       </SelectPrimitive.Trigger>
@@ -610,15 +604,12 @@ function ChipSelect({
             <span className="text-muted-foreground">{allowNone}</span>
           </SelectItem>
         )}
-        {options.map((o) => {
-          const OIcon = o.icon
-          return (
-            <SelectItem key={o.value} value={o.value}>
-              <OIcon className="size-4 text-muted-foreground" />
-              {o.label}
-            </SelectItem>
-          )
-        })}
+        {options.map((o) => (
+          <SelectItem key={o.value} value={o.value}>
+            {o.icon}
+            {o.label}
+          </SelectItem>
+        ))}
       </SelectContent>
     </SelectPrimitive.Root>
   )

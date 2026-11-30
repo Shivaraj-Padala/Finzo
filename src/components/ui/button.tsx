@@ -13,7 +13,7 @@ export const buttonVariants = cva(
         outline: 'border bg-card shadow-xs hover:bg-accent hover:text-accent-foreground',
         ghost: 'hover:bg-accent hover:text-accent-foreground',
         soft: 'bg-primary-soft text-primary hover:bg-primary/15',
-        destructive: 'bg-destructive text-white shadow-sm hover:bg-destructive/90',
+        destructive: 'bg-destructive text-white shadow-sm hover:bg-destructive/90 dark:text-background',
         'destructive-soft': 'bg-expense-soft text-expense hover:bg-expense/15',
         income: 'bg-income text-white shadow-sm hover:bg-income/90 dark:text-background',
         link: 'h-auto px-0 text-primary underline-offset-4 hover:underline active:scale-100',
@@ -23,7 +23,8 @@ export const buttonVariants = cva(
         sm: 'h-9 rounded-lg px-3 text-[13px]',
         lg: 'h-12 rounded-2xl px-6 text-base',
         icon: 'size-10',
-        'icon-sm': 'size-8 rounded-lg',
+        // Grows to a 40px touch target on touch screens.
+        'icon-sm': 'size-8 rounded-lg pointer-coarse:size-10',
         'icon-lg': 'size-12 rounded-2xl',
       },
     },

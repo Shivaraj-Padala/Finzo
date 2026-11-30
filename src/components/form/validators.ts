@@ -25,3 +25,15 @@ export const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick a date')
 export const optionalDateString = z.string().refine((v) => v === '' || /^\d{4}-\d{2}-\d{2}$/.test(v), 'Pick a valid date')
 
 export const emptyToNull = (v: string) => (v.trim() === '' ? null : v)
+
+/** First human-readable message from a field's validation errors (strings or Zod issues). */
+export function firstError(errors: readonly unknown[]): string | undefined {
+  for (const e of errors) {
+    if (!e) continue
+    if (typeof e === 'string') return e
+    if (typeof e === 'object' && 'message' in e && typeof (e as { message: unknown }).message === 'string') {
+      return (e as { message: string }).message
+    }
+  }
+  return undefined
+}

@@ -10,13 +10,21 @@ import { ICON_KEYS, getIcon } from '@/components/shared/icons'
 import { ConfirmDialog } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Badge, Label } from '@/components/ui/misc'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Label } from '@/components/ui/misc'
 import { Segmented } from '@/components/ui/segmented'
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { COLOR_KEYS, type Category, type CategoryKind } from '@/db/schema'
 import { countCategoryUsage, deleteCategory, saveCategory, setCategoryArchived } from '@/features/accounts/api'
 import { useRefData } from '@/features/data/ref-data'
+import { runAction } from '@/lib/report-error'
 import { cn } from '@/lib/utils'
 
 export function CategoriesPage() {
@@ -33,7 +41,6 @@ export function CategoriesPage() {
     <div key={c.id} className="flex items-center gap-3 rounded-xl px-2 py-2">
       <IconBadge icon={getIcon(c.icon)} color={c.color} size="sm" />
       <span className="min-w-0 flex-1 truncate text-[15px] font-medium">{c.name}</span>
-      {c.systemKey && <Badge variant="muted">Built-in</Badge>}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${c.name}`}>
@@ -45,20 +52,25 @@ export function CategoriesPage() {
             <Pencil /> Edit
           </DropdownMenuItem>
           <DropdownMenuItem
-            onSelect={async () => {
-              await setCategoryArchived(c.id, !c.archived)
-              toast(c.archived ? `${c.name} restored` : `${c.name} archived — hidden from pickers, history kept`)
-            }}
+            onSelect={() =>
+              runAction(async () => {
+                await setCategoryArchived(c.id, !c.archived)
+                toast(c.archived ? `${c.name} restored` : `${c.name} archived — hidden from pickers, history kept`)
+              })
+            }
           >
             {c.archived ? <ArchiveRestore /> : <Archive />} {c.archived ? 'Restore' : 'Archive'}
           </DropdownMenuItem>
-          {!c.systemKey && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem destructive onSelect={async () => setToDelete({ category: c, usage: await countCategoryUsage(c.id) })}>
-                <Trash2 /> Delete
-              </DropdownMenuItem>
-            </>
+          <DropdownMenuSeparator />
+          {c.systemKey ? (
+            <DropdownMenuLabel className="max-w-56 font-normal">Built-in categories can be archived, not deleted.</DropdownMenuLabel>
+          ) : (
+            <DropdownMenuItem
+              destructive
+              onSelect={() => runAction(async () => setToDelete({ category: c, usage: await countCategoryUsage(c.id) }))}
+            >
+              <Trash2 /> Delete
+            </DropdownMenuItem>
           )}
         </DropdownMenuContent>
       </DropdownMenu>

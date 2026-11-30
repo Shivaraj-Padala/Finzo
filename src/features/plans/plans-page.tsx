@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/card'
 import { Progress, Skeleton } from '@/components/ui/misc'
 import { useBudgets, useGoalContributions, useGoals, useMonthTransactions } from '@/features/data/queries'
 import { useRefData } from '@/features/data/ref-data'
-import { totalsByCategory } from '@/features/insights/stats'
+import { budgetTotals } from '@/features/budgets/progress'
 import { currentMonthKey, formatDate, formatRelativeDay } from '@/lib/dates'
 import { cn, groupBy, percent, sumBy } from '@/lib/utils'
 import { CommitmentRow } from './commitment-row'
@@ -43,14 +43,11 @@ export function PlansPage() {
   const nextIncome = plans.commitments.find((c) => c.source === 'recurring' && c.flow === 'income')
   const activeBills = plans.recurring.filter((r) => r.kind === 'expense' && plans.recurringStates.get(r.id)?.lifecycle === 'active').length
 
-  const overall = budgets.find((b) => b.categoryId === null)
-  const byCat = totalsByCategory(monthTx)
-  const spent = sumBy(monthTx.filter((t) => t.type === 'expense'), (t) => t.amount)
-  const budgetLimit = overall?.amount ?? sumBy(budgets, (b) => b.amount)
-  const budgetSpent = overall ? spent : sumBy(budgets, (b) => byCat.get(b.categoryId!) ?? 0)
+  const budget = budgetTotals(budgets, monthTx)
 
   const liveGoals = goals.filter((g) => g.status !== 'archived')
-  const saved = sumBy(contributions.filter((c) => liveGoals.some((g) => g.id === c.goalId)), (c) => c.amount)
+  const liveGoalIds = new Set(liveGoals.map((g) => g.id))
+  const saved = sumBy(contributions.filter((c) => liveGoalIds.has(c.goalId)), (c) => c.amount)
   const goalTarget = sumBy(liveGoals, (g) => g.targetAmount)
 
   const cardDue = sumBy(plans.cardStates, (c) => c.amountDue)
@@ -93,9 +90,9 @@ export function PlansPage() {
           icon={Target}
           tone="amber"
           title="Budgets"
-          value={budgets.length ? `${money.format(Math.max(0, budgetLimit - budgetSpent))} left` : 'Not set'}
-          hint={budgets.length ? `${Math.round(percent(budgetSpent, budgetLimit))}% used this month` : 'Set monthly spending limits'}
-          progress={budgets.length ? percent(budgetSpent, budgetLimit) : undefined}
+          value={budget ? (budget.remaining < 0 ? `${money.format(-budget.remaining)} over` : `${money.format(budget.remaining)} left`) : 'Not set'}
+          hint={budget ? `${Math.round(budget.pct)}% used this month` : 'Set monthly spending limits'}
+          progress={budget?.pct}
         />
         <Tile
           to="/plans/goals"

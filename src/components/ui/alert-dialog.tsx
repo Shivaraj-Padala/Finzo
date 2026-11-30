@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { AlertDialog as AlertDialogPrimitive } from 'radix-ui'
+import { runAction } from '@/lib/report-error'
 import { cn } from '@/lib/utils'
 import { buttonVariants } from './button'
 
@@ -73,7 +74,8 @@ export function ConfirmDialog({
   description?: React.ReactNode
   confirmLabel?: string
   destructive?: boolean
-  onConfirm: () => void
+  /** May be async; a failure is reported to the user as a toast. */
+  onConfirm: () => unknown
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -84,7 +86,7 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction destructive={destructive} onClick={onConfirm}>
+          <AlertDialogAction destructive={destructive} onClick={() => runAction(onConfirm)}>
             {confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -5,14 +5,16 @@ import { z } from 'zod'
 import { submitHandler, useAppForm } from '@/components/form/form'
 import { amountString, dateString, emptyToNull, optionalDateString } from '@/components/form/validators'
 import { IconBadge } from '@/components/shared/icon-badge'
-import { ACCOUNT_TYPE_ICONS, PAYMENT_METHOD_ICONS, getIcon } from '@/components/shared/icons'
+import { getIcon } from '@/components/shared/icons'
+import { accountOptions, methodOptions } from '@/components/shared/picker-options'
+import { Disclosure } from '@/components/ui/disclosure'
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { CUSTOM_UNITS, FREQUENCIES, type CategoryKind, type Recurring } from '@/db/schema'
 import { useRefData } from '@/features/data/ref-data'
 import { todayISO } from '@/lib/dates'
 import { amountToInput, parseAmount } from '@/lib/utils'
 import { saveRecurring } from './api'
-import { FREQUENCY_LABELS } from './schedule'
+import { FREQUENCY_LABELS, reminderOptions } from './schedule'
 
 const schema = z
   .object({
@@ -42,14 +44,6 @@ const schema = z
   })
 
 type Values = z.input<typeof schema>
-
-export const REMINDER_OPTIONS = [
-  { value: '-1', label: 'No reminder' },
-  { value: '0', label: 'On the due date' },
-  { value: '1', label: '1 day before' },
-  { value: '3', label: '3 days before' },
-  { value: '7', label: '1 week before' },
-]
 
 interface RecurringSheetState {
   open: boolean
@@ -105,7 +99,8 @@ function RecurringForm({ kind, item, onDone }: { kind: CategoryKind; item?: Recu
           isVariable: value.isVariable,
           categoryId: value.categoryId || null,
           frequency: value.frequency,
-          customEvery: Number(value.customEvery) || 1,
+          // Only custom schedules use it; keep a stale value from a previous choice within range.
+          customEvery: Math.min(365, Math.max(1, Math.round(Number(value.customEvery)) || 1)),
           customUnit: value.customUnit,
           startDate: value.startDate,
           anchorDate: value.anchorDate,
@@ -129,18 +124,7 @@ function RecurringForm({ kind, item, onDone }: { kind: CategoryKind; item?: Recu
   const categoryOptions = categories
     .filter((c) => c.kind === kind && (!c.archived || c.id === item?.categoryId))
     .map((c) => ({ value: c.id, label: c.name, icon: <IconBadge icon={getIcon(c.icon)} color={c.color} size="xs" className="size-5 rounded-md [&_svg]:size-3" /> }))
-  const accountOptions = accounts
-    .filter((a) => !a.archived)
-    .map((a) => {
-      const Icon = ACCOUNT_TYPE_ICONS[a.type]
-      return { value: a.id, label: a.name, icon: <Icon className="size-4 text-muted-foreground" /> }
-    })
-  const methodOptions = paymentMethods
-    .filter((m) => !m.archived)
-    .map((m) => {
-      const Icon = PAYMENT_METHOD_ICONS[m.kind]
-      return { value: m.id, label: m.name, icon: <Icon className="size-4 text-muted-foreground" /> }
-    })
+  const showEndDate = isIncome || !autoRenew
 
   return (
     <form onSubmit={submitHandler(form)} className="flex min-h-0 flex-1 flex-col" noValidate>
@@ -154,27 +138,15 @@ function RecurringForm({ kind, item, onDone }: { kind: CategoryKind; item?: Recu
           {(field) => <field.TextField label="Name" placeholder={isIncome ? 'e.g. Salary, Rent from flat' : 'e.g. House rent, Netflix'} autoFocus={!item} />}
         </form.AppField>
         <div className="grid grid-cols-2 gap-3">
-          <form.AppField name="amount">
-            {(field) => <field.AmountField label={isIncome ? 'Amount' : 'Amount'} />}
-          </form.AppField>
+          <form.AppField name="amount">{(field) => <field.AmountField label="Amount" />}</form.AppField>
           <form.AppField name="categoryId">
             {(field) => <field.SelectField label="Category" options={categoryOptions} placeholder="Choose" />}
           </form.AppField>
         </div>
-        <form.AppField name="isVariable">
-          {(field) => (
-            <field.SwitchField
-              label="Amount varies"
-              description={isIncome ? 'e.g. freelance income — you confirm the actual amount when received' : 'e.g. electricity — you confirm the actual amount when paid'}
-            />
-          )}
-        </form.AppField>
 
         <div className="grid grid-cols-2 gap-3">
           <form.AppField name="frequency">
-            {(field) => (
-              <field.SelectField label="Repeats" options={FREQUENCIES.map((f) => ({ value: f, label: FREQUENCY_LABELS[f] }))} />
-            )}
+            {(field) => <field.SelectField label="Repeats" options={FREQUENCIES.map((f) => ({ value: f, label: FREQUENCY_LABELS[f] }))} />}
           </form.AppField>
           <form.AppField name="anchorDate">
             {(field) => <field.DateField label={isIncome ? 'Next expected on' : 'Next due date'} />}
@@ -198,42 +170,52 @@ function RecurringForm({ kind, item, onDone }: { kind: CategoryKind; item?: Recu
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <form.AppField name="startDate">
-            {(field) => <field.DateField label="Started on" />}
-          </form.AppField>
-          {(isIncome || !autoRenew) && (
-            <form.AppField name="endDate">
-              {(field) => <field.DateField label={isIncome ? 'Ends on (optional)' : 'Ends on'} />}
-            </form.AppField>
-          )}
-        </div>
-
         {!isIncome && (
           <form.AppField name="autoRenew">
             {(field) => (
               <field.SwitchField
                 label="Auto-renew"
-                description={autoRenew ? 'Repeats until you pause or cancel it' : 'Fixed term — expires after the end date'}
+                description={autoRenew ? 'Repeats until you pause or cancel it' : 'Fixed term — ends on the date below'}
               />
             )}
           </form.AppField>
         )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <form.AppField name="accountId">
-            {(field) => <field.SelectField label={isIncome ? 'Received in' : 'Paid from'} options={accountOptions} noneLabel="Not set" />}
-          </form.AppField>
-          <form.AppField name="paymentMethodId">
-            {(field) => <field.SelectField label="Method" options={methodOptions} noneLabel="Not set" />}
+        <div className={showEndDate ? 'grid grid-cols-2 gap-3' : 'grid'}>
+          {showEndDate && (
+            <form.AppField name="endDate">
+              {(field) => <field.DateField label={isIncome ? 'Ends on (optional)' : 'Ends on'} />}
+            </form.AppField>
+          )}
+          <form.AppField name="reminderDays">
+            {(field) => <field.SelectField label="Reminder" options={reminderOptions(item?.reminderDays)} />}
           </form.AppField>
         </div>
 
-        <form.AppField name="reminderDays">
-          {(field) => <field.SelectField label="Reminder" options={REMINDER_OPTIONS} />}
+        <form.AppField name="isVariable">
+          {(field) => (
+            <field.SwitchField
+              label="Amount varies"
+              description={isIncome ? 'You confirm the actual amount when it arrives' : 'You confirm the actual amount when you pay (e.g. electricity)'}
+            />
+          )}
         </form.AppField>
 
-        <form.AppField name="notes">{(field) => <field.TextareaField label="Notes" placeholder="Optional" rows={2} />}</form.AppField>
+        <Disclosure summary="More options" hint="Account, method, start date, notes">
+          <div className="grid grid-cols-2 gap-3">
+            <form.AppField name="accountId">
+              {(field) => (
+                <field.SelectField label={isIncome ? 'Received in' : 'Paid from'} options={accountOptions(accounts, [item?.accountId])} noneLabel="Not set" />
+              )}
+            </form.AppField>
+            <form.AppField name="paymentMethodId">
+              {(field) => <field.SelectField label="Method" options={methodOptions(paymentMethods, [item?.paymentMethodId])} noneLabel="Not set" />}
+            </form.AppField>
+          </div>
+          <form.AppField name="startDate">{(field) => <field.DateField label="Started on" />}</form.AppField>
+          <form.AppField name="notes">{(field) => <field.TextareaField label="Notes" placeholder="Optional" rows={2} />}</form.AppField>
+        </Disclosure>
+
         {item && (
           <p className="text-[12.5px] text-muted-foreground">
             Changing the schedule or next due date starts tracking from the new date. Past payments stay in your history.

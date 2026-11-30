@@ -2,6 +2,8 @@ import * as React from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { toast } from 'sonner'
 
+let updateTimer: number | undefined
+
 /** Registers the service worker and surfaces "offline ready" / "update available". */
 export function PwaUpdater() {
   const {
@@ -10,9 +12,9 @@ export function PwaUpdater() {
     updateServiceWorker,
   } = useRegisterSW({
     onRegisteredSW(_url, registration) {
-      if (!registration) return
-      // Check for updates hourly while the app stays open.
-      window.setInterval(() => void registration.update().catch(() => {}), 60 * 60 * 1000)
+      if (!registration || updateTimer !== undefined) return
+      // Check for updates hourly while the app stays open (once per page, even if registration reports twice).
+      updateTimer = window.setInterval(() => void registration.update().catch(() => {}), 60 * 60 * 1000)
     },
   })
 

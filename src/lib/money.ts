@@ -28,7 +28,15 @@ export interface MoneyFormatter {
   number: (n: number) => string
 }
 
+const FALLBACK_CURRENCY = 'INR'
+
 export function createMoneyFormatter(currency: string): MoneyFormatter {
+  // A malformed code would make Intl throw on every render; never let stored settings take the app down.
+  try {
+    new Intl.NumberFormat('en', { style: 'currency', currency })
+  } catch {
+    if (currency !== FALLBACK_CURRENCY) return createMoneyFormatter(FALLBACK_CURRENCY)
+  }
   const locale = CURRENCIES.find((c) => c.code === currency)?.locale ?? 'en-IN'
   const whole = new Intl.NumberFormat(locale, { style: 'currency', currency, maximumFractionDigits: 0 })
   const fractional = new Intl.NumberFormat(locale, {

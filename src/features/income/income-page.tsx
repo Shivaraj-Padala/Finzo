@@ -6,6 +6,7 @@ import { IconBadge } from '@/components/shared/icon-badge'
 import { getIcon } from '@/components/shared/icons'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Disclosure } from '@/components/ui/disclosure'
 import { Badge, Progress, Skeleton } from '@/components/ui/misc'
 import type { Occurrence, Recurring } from '@/db/schema'
 import { useTransactionsBetween } from '@/features/data/queries'
@@ -264,24 +265,26 @@ function IncomeContent({
         </CardHeader>
         <CardContent>
           <ColumnsChart seriesLabel="Received" data={trend.map((t) => ({ label: formatMonth(t.m, 'short', false), value: t.actual, highlight: t.m === month ? true : false }))} />
-          <table className="mt-3 w-full text-sm">
-            <thead>
-              <tr className="text-[12px] text-muted-foreground">
-                <th className="py-1.5 text-left font-medium">Month</th>
-                <th className="py-1.5 text-right font-medium">Expected</th>
-                <th className="py-1.5 text-right font-medium">Received</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...trend].reverse().map((t) => (
-                <tr key={t.m} className="border-t">
-                  <td className="py-2">{formatMonth(t.m, 'short')}</td>
-                  <td className="py-2 text-right text-muted-foreground tabular-nums">{money.format(t.expected)}</td>
-                  <td className="py-2 text-right font-semibold tabular-nums">{money.format(t.actual)}</td>
+          <Disclosure summary="Show as table" className="mt-3 border-0" contentClassName="px-1 pt-0 pb-0">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-[12px] text-muted-foreground">
+                  <th className="py-1.5 text-left font-medium">Month</th>
+                  <th className="py-1.5 text-right font-medium">Expected</th>
+                  <th className="py-1.5 text-right font-medium">Received</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {[...trend].reverse().map((t) => (
+                  <tr key={t.m} className="border-t">
+                    <td className="py-2">{formatMonth(t.m, 'short')}</td>
+                    <td className="py-2 text-right text-muted-foreground tabular-nums">{money.format(t.expected)}</td>
+                    <td className="py-2 text-right font-semibold tabular-nums">{money.format(t.actual)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Disclosure>
         </CardContent>
       </Card>
 

@@ -1,4 +1,5 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
+import { RouteErrorPage } from '@/app/error-boundary'
 import { RootLayout } from '@/app/root-layout'
 import { NotFoundPage } from '@/app/not-found'
 import { monthSearchSchema, transactionsSearchSchema } from '@/features/transactions/search'
@@ -136,6 +137,7 @@ export const router = createRouter({
   defaultViewTransition: true,
   scrollRestoration: true,
   defaultPendingMs: 400,
+  defaultErrorComponent: RouteErrorPage,
 })
 
 declare module '@tanstack/react-router' {

@@ -16,6 +16,7 @@ import { useToday } from '@/features/data/use-today'
 import { GroupedTransactionList } from '@/features/transactions/transaction-row'
 import { useTransactionSheet } from '@/features/transactions/transaction-sheet'
 import { formatDate, ordinal } from '@/lib/dates'
+import { runAction } from '@/lib/report-error'
 import { cn } from '@/lib/utils'
 import { useAccountEditor } from './account-form'
 import { CardBillBadge } from './accounts-page'
@@ -96,15 +97,17 @@ export function AccountDetailPage() {
                 <Pencil /> Edit
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={async () => {
-                  await setAccountArchived(account.id, !account.archived)
-                  toast(account.archived ? 'Account restored' : 'Account archived — hidden from pickers, history kept')
-                }}
+                onSelect={() =>
+                  runAction(async () => {
+                    await setAccountArchived(account.id, !account.archived)
+                    toast(account.archived ? 'Account restored' : 'Account archived — hidden from pickers, history kept')
+                  })
+                }
               >
                 {account.archived ? <ArchiveRestore /> : <Archive />} {account.archived ? 'Restore' : 'Archive'}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem destructive onSelect={async () => setConfirmDelete(await countAccountUsage(account.id))}>
+              <DropdownMenuItem destructive onSelect={() => runAction(async () => setConfirmDelete(await countAccountUsage(account.id)))}>
                 <Trash2 /> Delete
               </DropdownMenuItem>
             </DropdownMenuContent>

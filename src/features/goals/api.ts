@@ -1,5 +1,5 @@
 import { db } from '@/db/db'
-import type { Goal } from '@/db/schema'
+import type { Goal, GoalContribution } from '@/db/schema'
 import { todayISO } from '@/lib/dates'
 import { round2, uid } from '@/lib/utils'
 
@@ -45,11 +45,21 @@ export async function addContribution(goalId: string, amount: number, date: stri
   })
 }
 
-export async function deleteContribution(id: string) {
-  await db.transaction('rw', db.goals, db.goalContributions, async () => {
+/** Removes a contribution and returns it (for undo). */
+export async function deleteContribution(id: string): Promise<GoalContribution | null> {
+  return db.transaction('rw', db.goals, db.goalContributions, async () => {
     const c = await db.goalContributions.get(id)
-    if (!c) return
+    if (!c) return null
     await db.goalContributions.delete(id)
+    await syncAchieved(c.goalId)
+    return c
+  })
+}
+
+export async function restoreContribution(c: GoalContribution) {
+  await db.transaction('rw', db.goals, db.goalContributions, async () => {
+    if (!(await db.goals.get(c.goalId))) return
+    await db.goalContributions.put(c)
     await syncAchieved(c.goalId)
   })
 }

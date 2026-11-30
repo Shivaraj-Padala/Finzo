@@ -75,14 +75,15 @@
   --input: oklch(0.9 0.009 264);
   --ring: oklch(0.53 0.2 268 / 55%);
 
-  --income: oklch(0.58 0.14 158);
-  --income-soft: oklch(0.58 0.14 158 / 10%);
-  --expense: oklch(0.6 0.2 22);
-  --expense-soft: oklch(0.6 0.2 22 / 9%);
-  --warning: oklch(0.66 0.15 62);
+  /* Semantic text colours meet WCAG AA (≥4.5:1) on the card, the page and their own soft tints. */
+  --income: oklch(0.5 0.14 158);
+  --income-soft: oklch(0.5 0.14 158 / 10%);
+  --expense: oklch(0.55 0.2 22);
+  --expense-soft: oklch(0.55 0.2 22 / 9%);
+  --warning: oklch(0.54 0.15 62);
   --warning-soft: oklch(0.75 0.15 75 / 14%);
-  --info: oklch(0.58 0.15 245);
-  --info-soft: oklch(0.58 0.15 245 / 10%);
+  --info: oklch(0.52 0.15 245);
+  --info-soft: oklch(0.52 0.15 245 / 10%);
 
   --cat-indigo: oklch(0.55 0.2 270);
   --cat-blue: oklch(0.58 0.18 255);
@@ -215,6 +216,17 @@
   }
   ::selection {
     background: var(--primary-soft);
+  }
+  /* One visible keyboard focus style for anything that doesn't draw its own ring. */
+  :where(a, button, summary, [role='button'], [tabindex]):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
   }
 }
 

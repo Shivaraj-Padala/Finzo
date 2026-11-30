@@ -1,15 +1,30 @@
 import { db } from '@/db/db'
 import type { Loan, Occurrence, Transaction } from '@/db/schema'
 import { nowISODateTime } from '@/lib/dates'
+import { AppError } from '@/lib/errors'
 import { round2, uid } from '@/lib/utils'
 import type { Commitment } from './commitments'
 
-async function removeScheduledOccurrence(c: Pick<Commitment, 'source' | 'sourceId' | 'dueDate' | 'installmentNo'>) {
-  const existing = await db.occurrences
+type DueRef = Pick<Commitment, 'source' | 'sourceId' | 'dueDate' | 'installmentNo'>
+
+/** "Car loan" → "Car loan EMI", but "Phone EMI" stays as is. */
+export const emiTitle = (loanName: string) => (/\bEMIs?$/i.test(loanName.trim()) ? loanName.trim() : `${loanName.trim()} EMI`)
+
+function scheduledFor(c: DueRef) {
+  return db.occurrences
     .where('sourceId')
     .equals(c.sourceId)
     .filter((o) => o.kind === 'scheduled' && (c.source === 'loan' ? o.installmentNo === c.installmentNo : o.dueDate === c.dueDate))
     .toArray()
+}
+
+/**
+ * Clears a skipped/missed flag before re-flagging or settling a due. A due that's already paid is left alone:
+ * replacing it would orphan its transaction and count the payment twice (e.g. a stale second tab).
+ */
+async function removeScheduledOccurrence(c: DueRef) {
+  const existing = await scheduledFor(c)
+  if (existing.some((o) => o.status === 'paid')) throw new AppError('This payment is already recorded.')
   await db.occurrences.bulkDelete(existing.map((o) => o.id))
 }
 
@@ -38,7 +53,7 @@ export async function settleCommitment(c: Commitment, input: SettleInput): Promi
       id: txId,
       type: c.flow,
       amount: round2(input.amount),
-      title: c.source === 'loan' ? `${c.name} EMI` : c.name,
+      title: c.source === 'loan' ? emiTitle(c.name) : c.name,
       categoryId: c.categoryId,
       date: `${input.paidDate}T${time}`,
       paymentMethodId: input.paymentMethodId,
@@ -102,13 +117,32 @@ async function flagCommitment(c: Commitment, status: 'skipped' | 'missed'): Prom
   return id
 }
 
-/** Reverts an occurrence (and its transaction, if any) — used for undo and "mark unpaid". */
-export async function revertOccurrence(occurrenceId: string): Promise<void> {
-  await db.transaction('rw', db.transactions, db.occurrences, async () => {
-    const occ = await db.occurrences.get(occurrenceId)
-    if (!occ) return
-    if (occ.transactionId) await db.transactions.delete(occ.transactionId)
+export interface RevertedOccurrence {
+  occurrence: Occurrence
+  transaction: Transaction | null
+}
+
+/** Reverts an occurrence (and its transaction, if any) — used for undo and "mark unpaid". Returns what was removed. */
+export async function revertOccurrence(occurrenceId: string): Promise<RevertedOccurrence | null> {
+  return db.transaction('rw', db.transactions, db.occurrences, async () => {
+    const occurrence = await db.occurrences.get(occurrenceId)
+    if (!occurrence) return null
+    const transaction = occurrence.transactionId ? ((await db.transactions.get(occurrence.transactionId)) ?? null) : null
+    if (transaction) await db.transactions.delete(transaction.id)
     await db.occurrences.delete(occurrenceId)
+    return { occurrence, transaction }
+  })
+}
+
+/** Puts back what `revertOccurrence` removed, unless the due has been settled again in the meantime. */
+export async function restoreOccurrence({ occurrence, transaction }: RevertedOccurrence): Promise<void> {
+  await db.transaction('rw', db.transactions, db.occurrences, async () => {
+    if (occurrence.kind === 'scheduled') {
+      const due: DueRef = { source: occurrence.sourceType, sourceId: occurrence.sourceId, dueDate: occurrence.dueDate, installmentNo: occurrence.installmentNo }
+      if ((await scheduledFor(due)).length) throw new AppError('This payment has been updated since — nothing to undo.')
+    }
+    await db.occurrences.put(occurrence)
+    if (transaction) await db.transactions.put(transaction)
   })
 }
 

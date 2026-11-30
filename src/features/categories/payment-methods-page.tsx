@@ -8,12 +8,19 @@ import { PAYMENT_METHOD_ICONS, PAYMENT_METHOD_LABELS } from '@/components/shared
 import { ConfirmDialog } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { Badge } from '@/components/ui/misc'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { PAYMENT_METHOD_KINDS, type PaymentMethod } from '@/db/schema'
 import { deletePaymentMethod, savePaymentMethod, setPaymentMethodArchived } from '@/features/accounts/api'
 import { useRefData } from '@/features/data/ref-data'
+import { runAction } from '@/lib/report-error'
 
 export function PaymentMethodsPage() {
   const { paymentMethods } = useRefData()
@@ -32,7 +39,6 @@ export function PaymentMethodsPage() {
           <p className="truncate text-[15px] font-medium">{m.name}</p>
           <p className="text-[12.5px] text-muted-foreground">{PAYMENT_METHOD_LABELS[m.kind]}</p>
         </div>
-        {m.builtIn && <Badge variant="muted">Built-in</Badge>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${m.name}`}>
@@ -44,20 +50,22 @@ export function PaymentMethodsPage() {
               <Pencil /> Rename
             </DropdownMenuItem>
             <DropdownMenuItem
-              onSelect={async () => {
-                await setPaymentMethodArchived(m.id, !m.archived)
-                toast(m.archived ? `${m.name} restored` : `${m.name} hidden from pickers`)
-              }}
+              onSelect={() =>
+                runAction(async () => {
+                  await setPaymentMethodArchived(m.id, !m.archived)
+                  toast(m.archived ? `${m.name} restored` : `${m.name} hidden from pickers`)
+                })
+              }
             >
               {m.archived ? <ArchiveRestore /> : <Archive />} {m.archived ? 'Restore' : 'Archive'}
             </DropdownMenuItem>
-            {!m.builtIn && (
-              <>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem destructive onSelect={() => setToDelete(m)}>
-                  <Trash2 /> Delete
-                </DropdownMenuItem>
-              </>
+            <DropdownMenuSeparator />
+            {m.builtIn ? (
+              <DropdownMenuLabel className="max-w-56 font-normal">Built-in methods can be archived, not deleted.</DropdownMenuLabel>
+            ) : (
+              <DropdownMenuItem destructive onSelect={() => setToDelete(m)}>
+                <Trash2 /> Delete
+              </DropdownMenuItem>
             )}
           </DropdownMenuContent>
         </DropdownMenu>

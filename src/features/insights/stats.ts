@@ -1,4 +1,4 @@
-import type { Transaction } from '@/db/schema'
+import type { ColorKey, Transaction } from '@/db/schema'
 import { daysInMonthKey, parseDate } from '@/lib/dates'
 import { round2 } from '@/lib/utils'
 
@@ -87,4 +87,19 @@ export function largestExpense(txs: readonly Transaction[]): Transaction | null 
   let best: Transaction | null = null
   for (const t of txs) if (t.type === 'expense' && (!best || t.amount > best.amount)) best = t
   return best
+}
+
+export interface Slice {
+  key: string
+  name: string
+  value: number
+  color: ColorKey
+}
+
+/** Folds categories beyond the top N into "Other" so a donut never exceeds N+1 slices. */
+export function foldSlices(slices: readonly Slice[], top = 5): Slice[] {
+  const sorted = [...slices].sort((a, b) => b.value - a.value)
+  if (sorted.length <= top + 1) return sorted
+  const rest = sorted.slice(top)
+  return [...sorted.slice(0, top), { key: '__other__', name: 'Other', value: round2(rest.reduce((s, r) => s + r.value, 0)), color: 'slate' }]
 }

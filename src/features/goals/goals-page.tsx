@@ -21,7 +21,8 @@ import { useRefData } from '@/features/data/ref-data'
 import { useToday } from '@/features/data/use-today'
 import { formatDate, monthsBetween } from '@/lib/dates'
 import { amountToInput, cn, parseAmount, percent, round2, sumBy } from '@/lib/utils'
-import { addContribution, deleteContribution, deleteGoal, saveGoal, setGoalArchived } from './api'
+import { runAction } from '@/lib/report-error'
+import { addContribution, deleteContribution, deleteGoal, restoreContribution, saveGoal, setGoalArchived } from './api'
 
 const GOAL_ICONS = ['piggy-bank', 'umbrella', 'plane', 'house', 'car', 'laptop', 'graduation-cap', 'gem', 'gift', 'baby', 'heart-pulse', 'target'] as const
 
@@ -31,12 +32,12 @@ export function GoalsPage() {
   const { money } = useRefData()
   const today = useToday()
   const [editor, setEditor] = React.useState<{ open: boolean; goal?: Goal; key: number }>({ open: false, key: 0 })
-  const [money_, setMoney] = React.useState<{ open: boolean; goal?: Goal; mode: 'add' | 'withdraw'; key: number }>({ open: false, mode: 'add', key: 0 })
+  const [moneySheet, setMoneySheet] = React.useState<{ open: boolean; goal?: Goal; mode: 'add' | 'withdraw'; key: number }>({ open: false, mode: 'add', key: 0 })
   const [detail, setDetail] = React.useState<{ open: boolean; goalId?: string }>({ open: false })
   const [toDelete, setToDelete] = React.useState<Goal | null>(null)
 
   const openEditor = (goal?: Goal) => setEditor((s) => ({ open: true, goal, key: s.key + 1 }))
-  const openMoney = (goal: Goal, mode: 'add' | 'withdraw') => setMoney((s) => ({ open: true, goal, mode, key: s.key + 1 }))
+  const openMoney = (goal: Goal, mode: 'add' | 'withdraw') => setMoneySheet((s) => ({ open: true, goal, mode, key: s.key + 1 }))
 
   const header = (
     <PageHeader
@@ -135,15 +136,15 @@ export function GoalsPage() {
           <GoalForm key={editor.key} goal={editor.goal} onDone={() => setEditor((s) => ({ ...s, open: false }))} />
         </SheetContent>
       </Sheet>
-      <Sheet open={money_.open} onOpenChange={(o) => setMoney((s) => ({ ...s, open: o }))}>
+      <Sheet open={moneySheet.open} onOpenChange={(o) => setMoneySheet((s) => ({ ...s, open: o }))}>
         <SheetContent>
-          {money_.goal && (
+          {moneySheet.goal && (
             <ContributionForm
-              key={money_.key}
-              goal={money_.goal}
-              mode={money_.mode}
-              saved={savedOf(money_.goal.id)}
-              onDone={() => setMoney((s) => ({ ...s, open: false }))}
+              key={moneySheet.key}
+              goal={moneySheet.goal}
+              mode={moneySheet.mode}
+              saved={savedOf(moneySheet.goal.id)}
+              onDone={() => setMoneySheet((s) => ({ ...s, open: false }))}
             />
           )}
         </SheetContent>
@@ -225,10 +226,12 @@ function GoalCard({
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
-              onSelect={async () => {
-                await setGoalArchived(goal, goal.status !== 'archived')
-                toast(goal.status === 'archived' ? 'Goal restored' : 'Goal archived')
-              }}
+              onSelect={() =>
+                runAction(async () => {
+                  await setGoalArchived(goal, goal.status !== 'archived')
+                  toast(goal.status === 'archived' ? 'Goal restored' : 'Goal archived')
+                })
+              }
             >
               {goal.status === 'archived' ? <ArchiveRestore /> : <Archive />}
               {goal.status === 'archived' ? 'Restore' : 'Archive'}
@@ -456,17 +459,23 @@ function GoalDetailSheet({
                   </span>
                   <span className="flex items-center gap-3">
                     <span className={cn('font-semibold tabular-nums', c.amount >= 0 ? 'text-income' : 'text-expense')}>{money.signed(c.amount)}</span>
-                    <button
-                      type="button"
-                      aria-label="Remove contribution"
-                      className="text-muted-foreground hover:text-destructive"
-                      onClick={async () => {
-                        await deleteContribution(c.id)
-                        toast('Contribution removed')
-                      }}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove ${money.format(Math.abs(c.amount))} from ${formatDate(c.date)}`}
+                      className="-mr-1.5 text-muted-foreground hover:text-destructive"
+                      onClick={() =>
+                        runAction(async () => {
+                          const removed = await deleteContribution(c.id)
+                          if (!removed) return
+                          toast('Contribution removed', {
+                            action: { label: 'Undo', onClick: () => runAction(() => restoreContribution(removed)) },
+                          })
+                        })
+                      }
                     >
                       <Trash2 className="size-4" />
-                    </button>
+                    </Button>
                   </span>
                 </li>
               ))}

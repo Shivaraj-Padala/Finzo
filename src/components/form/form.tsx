@@ -7,20 +7,11 @@ import { Label, Switch } from '@/components/ui/misc'
 import { Segmented, type SegmentedOption } from '@/components/ui/segmented'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useMoney } from '@/features/data/ref-data'
+import { reportError } from '@/lib/report-error'
+import { firstError } from './validators'
 import { cn } from '@/lib/utils'
 
 export const { fieldContext, formContext, useFieldContext, useFormContext } = createFormHookContexts()
-
-function firstError(errors: readonly unknown[]): string | undefined {
-  for (const e of errors) {
-    if (!e) continue
-    if (typeof e === 'string') return e
-    if (typeof e === 'object' && 'message' in e && typeof (e as { message: unknown }).message === 'string') {
-      return (e as { message: string }).message
-    }
-  }
-  return undefined
-}
 
 function useFieldError() {
   const field = useFieldContext<unknown>()
@@ -363,11 +354,14 @@ export const { useAppForm, withForm } = createFormHook({
   formComponents: { SubmitButton },
 })
 
-/** Prevents default and submits — use as <form onSubmit={submitHandler(form)}>. */
+/**
+ * Prevents default and submits — use as <form onSubmit={submitHandler(form)}>.
+ * A failing `onSubmit` (e.g. storage full) shows an error toast and leaves the form open with its values.
+ */
 export function submitHandler(form: { handleSubmit: () => Promise<void> }) {
   return (e: React.FormEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    void form.handleSubmit()
+    form.handleSubmit().catch((err: unknown) => reportError(err, "Couldn't save. Please try again."))
   }
 }

@@ -18,8 +18,10 @@ import { useRefData } from '@/features/data/ref-data'
 import { useToday } from '@/features/data/use-today'
 import { totalsByCategory, UNCATEGORIZED } from '@/features/insights/stats'
 import { addMonthKey, currentMonthKey, daysInMonthKey, formatMonth, monthStart } from '@/lib/dates'
-import { amountToInput, cn, parseAmount, percent, pluralize, round2, sumBy } from '@/lib/utils'
+import { runAction } from '@/lib/report-error'
+import { amountToInput, cn, parseAmount, pluralize, round2, sumBy } from '@/lib/utils'
 import { deleteBudget, saveBudget } from './api'
+import { budgetTotals, categoryBudgetRows } from './progress'
 
 const route = getRouteApi('/plans/budgets')
 const OVERALL = '__overall__'
@@ -63,7 +65,6 @@ export function BudgetsPage() {
   const history = txs.filter((t) => !t.date.startsWith(month))
   const spentByCat = totalsByCategory(current)
   const historyByCat = totalsByCategory(history)
-  const totalSpent = sumBy(current.filter((t) => t.type === 'expense'), (t) => t.amount)
   const avgOf = (categoryId: string | null) =>
     round2((categoryId ? (historyByCat.get(categoryId) ?? 0) : sumBy(history.filter((t) => t.type === 'expense'), (t) => t.amount)) / 3)
 
@@ -73,17 +74,15 @@ export function BudgetsPage() {
   const daysLeft = dim - dayOfMonth + 1
 
   const overall = budgets.find((b) => b.categoryId === null)
-  const categoryBudgets = budgets
-    .filter((b) => b.categoryId !== null)
-    .map((b) => ({ b, spent: spentByCat.get(b.categoryId!) ?? 0, cat: categoryMap.get(b.categoryId!) }))
-    .sort((a, b) => b.spent / b.b.amount - a.spent / a.b.amount)
+  const categoryBudgets = categoryBudgetRows(budgets, current, categoryMap)
   const budgetedIds = new Set(budgets.map((b) => b.categoryId))
   const unbudgeted = [...spentByCat.entries()]
     .filter(([id]) => id !== UNCATEGORIZED && !budgetedIds.has(id))
     .sort((a, b) => b[1] - a[1])
 
-  const limit = overall?.amount ?? sumBy(categoryBudgets, (r) => r.b.amount)
-  const spentAgainst = overall ? totalSpent : sumBy(categoryBudgets, (r) => r.spent)
+  const totals = budgetTotals(budgets, current)
+  const limit = totals?.limit ?? 0
+  const spentAgainst = totals?.spent ?? 0
   const projected = isCurrent && dayOfMonth >= 3 ? (spentAgainst / dayOfMonth) * dim : null
 
   return (
@@ -136,7 +135,7 @@ export function BudgetsPage() {
                 )}
               </div>
             </div>
-            <Progress value={percent(spentAgainst, limit)} tone="auto" className="mt-4 h-3" />
+            <Progress value={totals?.pct ?? 0} tone="auto" className="mt-4 h-3" />
             {overall ? (
               <button type="button" onClick={() => openEditor(overall)} className="mt-3 text-[13px] font-medium text-primary hover:underline">
                 Edit overall budget
@@ -152,8 +151,7 @@ export function BudgetsPage() {
             <SectionTitle title="Category budgets" />
             <Card className="p-1.5">
               {categoryBudgets.length ? (
-                categoryBudgets.map(({ b, spent, cat }) => {
-                  const pct = percent(spent, b.amount)
+                categoryBudgets.map(({ budget: b, spent, category: cat, pct }) => {
                   return (
                     <button
                       key={b.id}
@@ -299,11 +297,18 @@ function BudgetForm({
             variant="destructive-soft"
             size="icon-lg"
             aria-label="Delete budget"
-            onClick={async () => {
-              await deleteBudget(budget.id)
-              toast('Budget removed')
-              onDone()
-            }}
+            onClick={() =>
+              runAction(async () => {
+                await deleteBudget(budget.id)
+                onDone()
+                toast('Budget removed', {
+                  action: {
+                    label: 'Undo',
+                    onClick: () => runAction(() => saveBudget({ categoryId: budget.categoryId, amount: budget.amount })),
+                  },
+                })
+              })
+            }
           >
             <Trash2 />
           </Button>

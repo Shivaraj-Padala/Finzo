@@ -13,6 +13,7 @@ pnpm dev          # development server
 pnpm build        # type-check + production build (generates the service worker)
 pnpm preview      # serve the production build (needed to test install/offline)
 pnpm lint
+pnpm test         # business-logic tests (Node's built-in test runner, no extra dependencies)
 ```
 
 New installs open on a welcome screen. **Explore with sample data** generates a realistic household (accounts, ~4 months
@@ -43,7 +44,9 @@ src/
     accounts/     balances, credit-card statements, account pages
     insights/     aggregation, insight engine, charts
     budgets/ goals/ income/ categories/ dashboard/ settings/ theme/
-  lib/            dates, money formatting, utilities
+  lib/            dates, money formatting, errors, utilities
+tests/            node:test suites for schedules, loans, balances, budgets, backups, entry defaults
+scripts/          test-runner hooks (resolve the `@/` alias for Node)
 ```
 
 ## Design decisions worth knowing
@@ -76,3 +79,12 @@ type-check & build → publish to GitHub Pages. The site is served from `/<repo>
 
 No accounts, no servers, no analytics. Export a JSON backup from **More → Your data** and restore it on any device.
 The app requests persistent storage so the browser doesn't evict your data under storage pressure.
+
+- **Backups are validated before anything is written** (same Zod schemas as the app, unknown fields dropped, newer
+  backup versions and duplicate ids rejected) and restored in a single transaction, so a bad file never leaves partial data.
+- **Data is not encrypted at rest.** IndexedDB and exported backups are plain data protected only by the device/browser
+  profile. Anyone with access to the unlocked device or the backup file can read them.
+- **Content-Security-Policy**: production builds ship a strict CSP (`script-src`/`connect-src` limited to the app's own
+  origin) so injected script couldn't run or send data elsewhere. `frame-ancestors` needs a response header, which
+  GitHub Pages can't set.
+- Reminder notifications include payee names and amounts and may appear on the lock screen.

@@ -11,6 +11,26 @@ export const FREQUENCY_LABELS: Record<Frequency, string> = {
   custom: 'Custom',
 }
 
+// ---------- reminders ----------
+
+/** Reminder lead times offered in forms (days before the due date; -1 = off). */
+export const REMINDER_DAYS: readonly number[] = [-1, 0, 1, 2, 3, 7]
+
+export function reminderLabel(days: number): string {
+  if (days < 0) return 'No reminder'
+  if (days === 0) return 'On the due date'
+  if (days === 7) return '1 week before'
+  return days === 1 ? '1 day before' : `${days} days before`
+}
+
+/** Select options for reminders; always includes `current` so stored values never render blank. */
+export function reminderOptions(current?: number): { value: string; label: string }[] {
+  const days = current === undefined || REMINDER_DAYS.includes(current) ? REMINDER_DAYS : [...REMINDER_DAYS, current].sort((a, b) => a - b)
+  return days.map((d) => ({ value: String(d), label: reminderLabel(d) }))
+}
+
+// ---------- schedule ----------
+
 type ScheduleFields = Pick<Recurring, 'frequency' | 'customEvery' | 'customUnit' | 'anchorDate'>
 
 /** The n-th (0-based) due date of a schedule, computed from the anchor so month-end dates never drift. */

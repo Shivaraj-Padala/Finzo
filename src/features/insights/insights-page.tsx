@@ -5,6 +5,7 @@ import { EmptyState, MonthSwitcher, Page, PageHeader, SectionTitle } from '@/com
 import { Delta } from '@/components/shared/stat'
 import { IconBadge } from '@/components/shared/icon-badge'
 import { COLOR_VAR, PAYMENT_METHOD_ICONS, getIcon } from '@/components/shared/icons'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/misc'
 import { Segmented } from '@/components/ui/segmented'
@@ -21,16 +22,16 @@ import {
   RankedBars,
   SavingsRateChart,
   SpendingTrendChart,
-  foldSlices,
-  type Slice,
   type TrendMode,
 } from './charts'
 import { generateInsights } from './engine'
 import { InsightItem } from './insight-item'
-import { dailyExpenses, expensesByWeekday, summarize, totalsBy, totalsByCategory, UNCATEGORIZED, untilDayOfMonth } from './stats'
+import { dailyExpenses, expensesByWeekday, foldSlices, summarize, totalsBy, totalsByCategory, UNCATEGORIZED, untilDayOfMonth, type Slice } from './stats'
 
 const route = getRouteApi('/insights')
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+/** Insights are sorted by importance; the rest are one tap away. */
+const INSIGHTS_PREVIEW = 5
 
 export function InsightsPage() {
   const search = route.useSearch()
@@ -73,6 +74,8 @@ function InsightsContent({
 }) {
   const { money, categoryMap, paymentMethodMap } = useRefData()
   const [trendMode, setTrendMode] = React.useState<TrendMode>('daily')
+  const [flowMode, setFlowMode] = React.useState<'cashflow' | 'rate'>('cashflow')
+  const [allInsights, setAllInsights] = React.useState(false)
   const today = plans.today
   const prevKey = addMonthKey(month, -1)
   const current = history.filter((t) => t.date.startsWith(month))
@@ -165,26 +168,29 @@ function InsightsContent({
             </CardDescription>
           </div>
         </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-6">
+        <CardContent className="grid grid-cols-2 gap-x-4 gap-y-5 lg:grid-cols-4">
           <SummaryStat label="Income" value={money.format(cur.income)} delta={<Delta value={change(cur.income, prev.income)} />} />
           <SummaryStat label="Expenses" value={money.format(cur.expense)} delta={<Delta value={change(cur.expense, prev.expense)} goodWhen="down" />} />
           <SummaryStat
             label="Net savings"
             value={money.format(cur.net)}
             valueClass={cur.net >= 0 ? 'text-income' : 'text-expense'}
-            delta={<span className="text-[12px] text-muted-foreground">{money.format(prev.net)} before</span>}
-          />
-          <SummaryStat
-            label="Savings rate"
-            value={cur.savingsRate === null ? '—' : `${Math.round(cur.savingsRate)}%`}
             delta={
               <span className="text-[12px] text-muted-foreground">
-                {prevFull.savingsRate === null ? 'No income last month' : `${Math.round(prevFull.savingsRate)}% last month`}
+                {cur.savingsRate === null ? 'No income yet' : `${Math.round(cur.savingsRate)}% savings rate`}
+                {prevFull.savingsRate !== null && ` · ${Math.round(prevFull.savingsRate)}% last month`}
               </span>
             }
           />
-          <SummaryStat label="Avg. per day" value={money.format(avgDaily)} delta={<span className="text-[12px] text-muted-foreground">over {elapsedDays} days</span>} />
-          <SummaryStat label="Transactions" value={String(cur.count)} delta={<span className="text-[12px] text-muted-foreground">{prev.count} before</span>} />
+          <SummaryStat
+            label="Avg. per day"
+            value={money.format(avgDaily)}
+            delta={
+              <span className="text-[12px] text-muted-foreground">
+                over {elapsedDays} days · {cur.count} transactions
+              </span>
+            }
+          />
         </CardContent>
       </Card>
 
@@ -195,35 +201,39 @@ function InsightsContent({
         </CardHeader>
         <CardContent className="divide-y pt-1">
           {insights.length ? (
-            insights.map((i) => <InsightItem key={i.id} insight={i} />)
+            (allInsights ? insights : insights.slice(0, INSIGHTS_PREVIEW)).map((i) => <InsightItem key={i.id} insight={i} />)
           ) : (
             <p className="py-6 text-center text-sm text-muted-foreground">Not enough data for insights yet.</p>
+          )}
+          {insights.length > INSIGHTS_PREVIEW && (
+            <div className="pt-2">
+              <Button variant="ghost" size="sm" className="-ml-2 text-primary" aria-expanded={allInsights} onClick={() => setAllInsights((v) => !v)}>
+                {allInsights ? 'Show fewer' : `Show ${insights.length - INSIGHTS_PREVIEW} more`}
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
+      <Card className="lg:row-span-2">
+        <CardHeader className="flex-wrap">
           <div>
-            <CardTitle>Cash flow</CardTitle>
-            <CardDescription>Income and expenses over the last 6 months</CardDescription>
+            <CardTitle>{flowMode === 'cashflow' ? 'Cash flow' : 'Savings rate'}</CardTitle>
+            <CardDescription>{flowMode === 'cashflow' ? 'Income and expenses, last 6 months' : 'Share of income kept, last 6 months'}</CardDescription>
           </div>
+          <Segmented
+            size="sm"
+            className="w-auto"
+            aria-label="Cash flow view"
+            value={flowMode}
+            onValueChange={setFlowMode}
+            options={[
+              { value: 'cashflow', label: 'Amounts' },
+              { value: 'rate', label: 'Rate' },
+            ]}
+          />
         </CardHeader>
-        <CardContent>
-          <CashflowChart data={cashflow} />
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <div>
-            <CardTitle>Savings rate</CardTitle>
-            <CardDescription>Share of income kept each month</CardDescription>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <SavingsRateChart data={cashflow} />
-        </CardContent>
+        <CardContent>{flowMode === 'cashflow' ? <CashflowChart data={cashflow} /> : <SavingsRateChart data={cashflow} className="h-56" />}</CardContent>
       </Card>
 
       {/* Categories */}

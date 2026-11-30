@@ -8,6 +8,7 @@ import { amountString, dateString, emptyToNull } from '@/components/form/validat
 import { DetailRow, EmptyState, Page, PageHeader, SectionTitle } from '@/components/shared/page'
 import { IconBadge } from '@/components/shared/icon-badge'
 import { ACCOUNT_TYPE_ICONS, LOAN_TYPE_ICONS, LOAN_TYPE_LABELS } from '@/components/shared/icons'
+import { accountOptions } from '@/components/shared/picker-options'
 import { ConfirmDialog } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -16,11 +17,13 @@ import { Badge, Progress, Skeleton } from '@/components/ui/misc'
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { Loan } from '@/db/schema'
 import { useRefData } from '@/features/data/ref-data'
-import { recordPrepayment, revertOccurrence } from '@/features/plans/api'
+import { recordPrepayment } from '@/features/plans/api'
+import { revertWithUndo } from '@/features/plans/revert'
 import { CommitmentRow } from '@/features/plans/commitment-row'
 import { usePaymentActions } from '@/features/plans/payment-sheet'
 import { usePlans } from '@/features/plans/use-plans'
 import { formatDate, ordinal, todayISO } from '@/lib/dates'
+import { runAction } from '@/lib/report-error'
 import { parseAmount, round2 } from '@/lib/utils'
 import { closeLoan, deleteLoan, reopenLoan } from './api'
 import { useLoanEditor } from './loan-form'
@@ -107,10 +110,12 @@ export function LoanDetailPage() {
                 </DropdownMenuItem>
               ) : (
                 <DropdownMenuItem
-                  onSelect={async () => {
-                    await reopenLoan(loan.id)
-                    toast('Loan reopened')
-                  }}
+                  onSelect={() =>
+                    runAction(async () => {
+                      await reopenLoan(loan.id)
+                      toast('Loan reopened')
+                    })
+                  }
                 >
                   <LockOpen /> Reopen loan
                 </DropdownMenuItem>
@@ -221,16 +226,23 @@ export function LoanDetailPage() {
                       </div>
                       <div className="flex items-center gap-3">
                         {o.status === 'paid' && <span className="font-semibold tabular-nums">{money.format(o.amount)}</span>}
-                        <button
-                          type="button"
-                          className="text-[12px] font-medium text-muted-foreground hover:text-foreground"
-                          onClick={async () => {
-                            await revertOccurrence(o.id)
-                            toast(o.status === 'paid' ? 'Payment removed — the EMI shows as unpaid again' : 'Reverted')
-                          }}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="-mr-2 text-muted-foreground"
+                          onClick={() =>
+                            revertWithUndo(
+                              o.id,
+                              o.kind === 'prepayment'
+                                ? 'Prepayment removed'
+                                : o.status === 'paid'
+                                  ? 'Payment removed — the EMI shows as unpaid again'
+                                  : 'Reverted',
+                            )
+                          }
                         >
-                          Undo
-                        </button>
+                          {o.status !== 'paid' ? 'Undo' : o.kind === 'prepayment' ? 'Remove' : 'Mark unpaid'}
+                        </Button>
                       </div>
                     </li>
                   ))}
@@ -345,12 +357,15 @@ function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
-const prepaySchema = z.object({
-  amount: amountString(),
-  date: dateString,
-  accountId: z.string(),
-  notes: z.string().max(500),
-})
+const prepaySchema = (outstanding: number, limitLabel: string) =>
+  z
+    .object({
+      amount: amountString(),
+      date: dateString,
+      accountId: z.string(),
+      notes: z.string().max(500),
+    })
+    .refine((v) => !(parseAmount(v.amount) > outstanding + 0.005), { path: ['amount'], message: `Can't be more than the outstanding ${limitLabel}` })
 
 function PrepaymentSheet({
   loan,
@@ -366,7 +381,7 @@ function PrepaymentSheet({
   const { accounts, money } = useRefData()
   const form = useAppForm({
     defaultValues: { amount: '', date: todayISO(), accountId: loan.accountId ?? '', notes: '' },
-    validators: { onChange: prepaySchema },
+    validators: { onChange: prepaySchema(outstanding, money.format(outstanding)) },
     onSubmit: async ({ value, formApi }) => {
       await recordPrepayment(loan, {
         amount: parseAmount(value.amount),
@@ -395,11 +410,7 @@ function PrepaymentSheet({
             </div>
             <form.AppField name="accountId">
               {(field) => (
-                <field.SelectField
-                  label="Paid from"
-                  noneLabel="Not set"
-                  options={accounts.filter((a) => !a.archived).map((a) => ({ value: a.id, label: a.name }))}
-                />
+                <field.SelectField label="Paid from" noneLabel="Not set" options={accountOptions(accounts, [loan.accountId])} />
               )}
             </form.AppField>
             <form.AppField name="notes">{(field) => <field.TextField label="Note" placeholder="Optional" />}</form.AppField>

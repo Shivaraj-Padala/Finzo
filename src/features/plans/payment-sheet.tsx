@@ -1,15 +1,15 @@
 import * as React from 'react'
-import { CircleSlash, CircleX } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { submitHandler, useAppForm } from '@/components/form/form'
 import { amountString, dateString } from '@/components/form/validators'
-import { ACCOUNT_TYPE_ICONS, PAYMENT_METHOD_ICONS } from '@/components/shared/icons'
+import { accountOptions, methodOptions } from '@/components/shared/picker-options'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { useRefData } from '@/features/data/ref-data'
 import { useTransactionSheet } from '@/features/transactions/transaction-sheet'
 import { formatDate, formatDueIn, todayISO } from '@/lib/dates'
+import { runAction } from '@/lib/report-error'
 import { amountToInput, parseAmount } from '@/lib/utils'
 import { markCommitmentMissed, revertOccurrence, settleCommitment, skipCommitment } from './api'
 import type { Commitment } from './commitments'
@@ -17,8 +17,8 @@ import type { Commitment } from './commitments'
 interface PaymentSheetContextValue {
   /** Opens the right flow to settle a commitment (card bills open a transfer). */
   settle: (c: Commitment) => void
-  skip: (c: Commitment) => Promise<void>
-  markMissed: (c: Commitment) => Promise<void>
+  skip: (c: Commitment) => void
+  markMissed: (c: Commitment) => void
 }
 
 const PaymentSheetContext = React.createContext<PaymentSheetContextValue | null>(null)
@@ -31,17 +31,21 @@ export function PaymentSheetProvider({ children }: { children: React.ReactNode }
     key: 0,
   })
 
-  const skip = React.useCallback(async (c: Commitment) => {
-    const id = await skipCommitment(c)
-    toast(`Skipped ${c.name} for ${formatDate(c.dueDate, { day: 'numeric', month: 'short' })}`, {
-      action: { label: 'Undo', onClick: () => void revertOccurrence(id) },
+  const skip = React.useCallback((c: Commitment) => {
+    runAction(async () => {
+      const id = await skipCommitment(c)
+      toast(`Skipped ${c.name} for ${formatDate(c.dueDate, { day: 'numeric', month: 'short' })}`, {
+        action: { label: 'Undo', onClick: () => runAction(() => revertOccurrence(id)) },
+      })
     })
   }, [])
 
-  const markMissed = React.useCallback(async (c: Commitment) => {
-    const id = await markCommitmentMissed(c)
-    toast(`Marked as missed — it stays outstanding until paid`, {
-      action: { label: 'Undo', onClick: () => void revertOccurrence(id) },
+  const markMissed = React.useCallback((c: Commitment) => {
+    runAction(async () => {
+      const id = await markCommitmentMissed(c)
+      toast(`Marked as missed — it stays outstanding until paid`, {
+        action: { label: 'Undo', onClick: () => runAction(() => revertOccurrence(id)) },
+      })
     })
   }, [])
 
@@ -101,8 +105,8 @@ function SettleForm({
 }: {
   commitment: Commitment
   onDone: () => void
-  onSkip: (c: Commitment) => Promise<void>
-  onMissed: (c: Commitment) => Promise<void>
+  onSkip: (c: Commitment) => void
+  onMissed: (c: Commitment) => void
 }) {
   const { accounts, paymentMethods, money } = useRefData()
   const isIncome = c.flow === 'income'
@@ -130,35 +134,24 @@ function SettleForm({
     },
   })
 
-  const accountOptions = accounts
-    .filter((a) => !a.archived)
-    .map((a) => {
-      const Icon = ACCOUNT_TYPE_ICONS[a.type]
-      return { value: a.id, label: a.lastFour ? `${a.name} ••${a.lastFour}` : a.name, icon: <Icon className="size-4 text-muted-foreground" /> }
-    })
-  const methodOptions = paymentMethods
-    .filter((m) => !m.archived)
-    .map((m) => {
-      const Icon = PAYMENT_METHOD_ICONS[m.kind]
-      return { value: m.id, label: m.name, icon: <Icon className="size-4 text-muted-foreground" /> }
-    })
+  const canSkip = c.source === 'recurring'
+  const canMiss = !isIncome && c.state !== 'missed' && c.state !== 'upcoming'
+  const scheduled = `${c.isVariable ? 'Estimated' : 'Scheduled'}: ${money.format(c.amount)}`
 
   return (
     <form onSubmit={submitHandler(form)} className="flex min-h-0 flex-1 flex-col" noValidate>
       <SheetHeader>
-        <SheetTitle>{isIncome ? 'Confirm income received' : 'Confirm payment'}</SheetTitle>
+        <SheetTitle className="truncate">{c.name}</SheetTitle>
         <SheetDescription>
-          {c.name} · {c.detail} · due {formatDate(c.dueDate)} ({formatDueIn(c.dueDate).toLowerCase()})
+          {c.detail} · {isIncome ? 'expected' : 'due'} {formatDate(c.dueDate, { day: 'numeric', month: 'short' })} ({formatDueIn(c.dueDate).toLowerCase()})
         </SheetDescription>
       </SheetHeader>
       <SheetBody className="grid gap-4 pt-1">
-        <div className="rounded-2xl bg-surface/70 p-4 text-center">
-          <p className="text-[13px] text-muted-foreground">{c.isVariable ? 'Estimated amount' : 'Scheduled amount'}</p>
-          <p className="mt-0.5 text-2xl font-semibold tabular-nums">{money.format(c.amount)}</p>
-        </div>
         <div className="grid grid-cols-2 gap-3">
           <form.AppField name="amount">
-            {(field) => <field.AmountField label={isIncome ? 'Amount received' : 'Amount paid'} autoFocus={c.isVariable} />}
+            {(field) => (
+              <field.AmountField label={isIncome ? 'Amount received' : 'Amount paid'} description={scheduled} autoFocus={c.isVariable} />
+            )}
           </form.AppField>
           <form.AppField name="paidDate">
             {(field) => <field.DateField label={isIncome ? 'Received on' : 'Paid on'} max={today} />}
@@ -166,52 +159,44 @@ function SettleForm({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <form.AppField name="accountId">
-            {(field) => <field.SelectField label="Account" options={accountOptions} noneLabel="No account" />}
+            {(field) => <field.SelectField label="Account" options={accountOptions(accounts, [c.accountId])} noneLabel="No account" />}
           </form.AppField>
           <form.AppField name="paymentMethodId">
-            {(field) => <field.SelectField label="Method" options={methodOptions} noneLabel="Not set" />}
+            {(field) => <field.SelectField label="Method" options={methodOptions(paymentMethods, [c.paymentMethodId])} noneLabel="Not set" />}
           </form.AppField>
         </div>
         <form.AppField name="notes">
           {(field) => <field.TextField label="Note" placeholder="Optional" />}
         </form.AppField>
-        {!isIncome && (
-          <div className="grid grid-cols-2 gap-2">
-            {c.source === 'recurring' && (
+        {(canSkip || canMiss) && (
+          <div className="flex flex-wrap items-center gap-x-1 gap-y-2 border-t pt-3">
+            <span className="mr-auto text-[13px] text-muted-foreground">{isIncome ? 'Not received?' : 'Not paying this one?'}</span>
+            {canSkip && (
               <Button
-                variant="outline"
+                size="sm"
+                variant="ghost"
                 onClick={() => {
-                  void onSkip(c)
+                  onSkip(c)
                   onDone()
                 }}
               >
-                <CircleSlash /> Skip this one
+                {isIncome ? "Didn't receive" : 'Skip'}
               </Button>
             )}
-            {c.state !== 'missed' && c.state !== 'upcoming' && (
+            {canMiss && (
               <Button
-                variant="destructive-soft"
-                className={c.source === 'recurring' ? '' : 'col-span-2'}
+                size="sm"
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
                 onClick={() => {
-                  void onMissed(c)
+                  onMissed(c)
                   onDone()
                 }}
               >
-                <CircleX /> Mark as missed
+                Mark as missed
               </Button>
             )}
           </div>
-        )}
-        {isIncome && (
-          <Button
-            variant="outline"
-            onClick={() => {
-              void onSkip(c)
-              onDone()
-            }}
-          >
-            <CircleSlash /> Didn't receive this one
-          </Button>
         )}
       </SheetBody>
       <SheetFooter>

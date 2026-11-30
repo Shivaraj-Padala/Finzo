@@ -77,7 +77,7 @@ export function GroupedTransactionList({ transactions }: { transactions: readonl
         net = round2(net)
         return (
           <section key={day}>
-            <div className="sticky top-0 z-10 -mx-1 flex items-center justify-between bg-background/90 px-3 py-1.5 backdrop-blur-sm">
+            <div className="sticky top-0 z-10 -mx-1 flex items-center justify-between bg-background px-3 py-1.5">
               <h3 className="text-[13px] font-semibold text-muted-foreground">{formatRelativeDay(day)}</h3>
               <span className={cn('text-[12.5px] font-medium tabular-nums', net > 0 ? 'text-income' : 'text-muted-foreground')}>
                 {net === 0 ? '' : money.signed(net)}

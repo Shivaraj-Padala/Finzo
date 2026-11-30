@@ -62,16 +62,4 @@ db.on('populate', (tx) => {
   void tx.table('settings').add({ ...DEFAULT_SETTINGS, createdAt: now })
 })
 
-export const ALL_TABLES = [
-  'transactions',
-  'categories',
-  'paymentMethods',
-  'accounts',
-  'recurring',
-  'loans',
-  'occurrences',
-  'budgets',
-  'goals',
-  'goalContributions',
-  'settings',
-] as const
+export { ALL_TABLES } from './tables'

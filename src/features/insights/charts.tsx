@@ -1,11 +1,11 @@
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart, Tooltip, XAxis, YAxis } from 'recharts'
 import { ChartContainer, ChartLegend, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { COLOR_VAR } from '@/components/shared/icons'
-import type { ColorKey, Transaction } from '@/db/schema'
+import type { Transaction } from '@/db/schema'
 import { useMoney } from '@/features/data/ref-data'
 import { addMonthKey, formatDate, formatMonth } from '@/lib/dates'
 import { cn } from '@/lib/utils'
-import { cumulative, dailyExpenses } from './stats'
+import { cumulative, dailyExpenses, type Slice } from './stats'
 
 const axisTick = { fontSize: 11 }
 const GRID = <CartesianGrid vertical={false} strokeWidth={1} />
@@ -157,13 +157,6 @@ export function SpendingTrendChart({
 // Category donut (≤ 6 slices; caller folds the tail into "Other")
 // ---------------------------------------------------------------------------------------------
 
-export interface Slice {
-  key: string
-  name: string
-  value: number
-  color: ColorKey
-}
-
 export function CategoryDonut({
   slices,
   centerLabel,
@@ -207,14 +200,6 @@ export function CategoryDonut({
       </div>
     </div>
   )
-}
-
-/** Folds categories beyond the top N into "Other" so the donut never exceeds N+1 slices. */
-export function foldSlices(slices: Slice[], top = 5): Slice[] {
-  const sorted = [...slices].sort((a, b) => b.value - a.value)
-  if (sorted.length <= top + 1) return sorted
-  const rest = sorted.slice(top)
-  return [...sorted.slice(0, top), { key: '__other__', name: 'Other', value: rest.reduce((s, r) => s + r.value, 0), color: 'slate' }]
 }
 
 // ---------------------------------------------------------------------------------------------

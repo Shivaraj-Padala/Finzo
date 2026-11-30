@@ -1,23 +1,24 @@
 import * as React from 'react'
-import { BellRing, CircleCheck, CirclePause, CirclePlay, CircleX, Pencil, Trash2 } from 'lucide-react'
+import { BellRing, CircleCheck, CirclePause, CirclePlay, CircleX, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { DetailRow } from '@/components/shared/page'
 import { IconBadge } from '@/components/shared/icon-badge'
 import { getIcon } from '@/components/shared/icons'
 import { ConfirmDialog } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Badge } from '@/components/ui/misc'
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { Occurrence, Recurring } from '@/db/schema'
 import { useRefData } from '@/features/data/ref-data'
 import type { Commitment } from '@/features/plans/commitments'
 import { usePaymentActions } from '@/features/plans/payment-sheet'
-import { revertOccurrence } from '@/features/plans/api'
+import { revertWithUndo } from '@/features/plans/revert'
 import { formatDate, formatDueIn, todayISO } from '@/lib/dates'
+import { runAction } from '@/lib/report-error'
 import { cn } from '@/lib/utils'
 import { cancelRecurring, deleteRecurring, pauseRecurring, resumeRecurring } from './api'
-import { REMINDER_OPTIONS } from './recurring-form'
-import { describeFrequency, monthlyEquivalent, type Lifecycle, type RecurringScheduleState } from './schedule'
+import { describeFrequency, monthlyEquivalent, reminderLabel, type Lifecycle, type RecurringScheduleState } from './schedule'
 
 export function LifecycleBadge({ lifecycle }: { lifecycle: Lifecycle }) {
   if (lifecycle === 'paused') return <Badge variant="warning">Paused</Badge>
@@ -101,7 +102,7 @@ export function RecurringDetailSheet({
   const history = [...occurrences].filter((o) => o.kind === 'scheduled').sort((a, b) => b.dueDate.localeCompare(a.dueDate)).slice(0, 12)
   const nextCommitment = commitments.find((c) => c.source === 'recurring' && c.sourceId === item.id)
   const life = state.lifecycle
-  const reminder = REMINDER_OPTIONS.find((r) => r.value === String(item.reminderDays))?.label
+  const reminder = reminderLabel(item.reminderDays)
 
   const close = () => onOpenChange(false)
 
@@ -199,16 +200,16 @@ export function RecurringDetailSheet({
                             {o.status}
                           </Badge>
                         )}
-                        <button
-                          type="button"
-                          className="text-[12px] font-medium text-muted-foreground hover:text-foreground"
-                          onClick={async () => {
-                            await revertOccurrence(o.id)
-                            toast(o.status === 'paid' ? 'Marked as unpaid — its transaction was removed' : 'Reverted')
-                          }}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="-mr-2 text-muted-foreground"
+                          onClick={() =>
+                            revertWithUndo(o.id, o.status === 'paid' ? 'Marked as unpaid — its transaction was removed' : 'Reverted')
+                          }
                         >
-                          Undo
-                        </button>
+                          {o.status === 'paid' ? 'Mark unpaid' : 'Undo'}
+                        </Button>
                       </span>
                     </li>
                   ))}
@@ -220,7 +221,7 @@ export function RecurringDetailSheet({
               )}
             </div>
           </SheetBody>
-          <SheetFooter className="flex-wrap">
+          <SheetFooter>
             <Button
               variant="outline"
               className="flex-1"
@@ -235,10 +236,12 @@ export function RecurringDetailSheet({
               <Button
                 variant="outline"
                 className="flex-1"
-                onClick={async () => {
-                  await pauseRecurring(item)
-                  toast(`${item.name} paused`)
-                }}
+                onClick={() =>
+                  runAction(async () => {
+                    await pauseRecurring(item)
+                    toast(`${item.name} paused`)
+                  })
+                }
               >
                 <CirclePause /> Pause
               </Button>
@@ -247,22 +250,34 @@ export function RecurringDetailSheet({
               <Button
                 variant="outline"
                 className="flex-1"
-                onClick={async () => {
-                  await resumeRecurring(item)
-                  toast.success(`${item.name} is active again from ${formatDate(todayISO(), { day: 'numeric', month: 'short' })}`)
-                }}
+                onClick={() =>
+                  runAction(async () => {
+                    await resumeRecurring(item)
+                    toast.success(`${item.name} is active again from ${formatDate(todayISO(), { day: 'numeric', month: 'short' })}`)
+                  })
+                }
               >
                 <CirclePlay /> {life === 'paused' ? 'Resume' : 'Reactivate'}
               </Button>
             )}
-            {life !== 'cancelled' && life !== 'expired' && (
-              <Button variant="ghost" size="icon" aria-label="Cancel schedule" onClick={() => setConfirm('cancel')}>
-                <CircleX />
-              </Button>
-            )}
-            <Button variant="ghost" size="icon" aria-label="Delete" className="text-destructive" onClick={() => setConfirm('delete')}>
-              <Trash2 />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="shrink-0" aria-label={`More actions for ${item.name}`}>
+                  <MoreHorizontal className="size-[18px]" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top">
+                {life !== 'cancelled' && life !== 'expired' && (
+                  <DropdownMenuItem onSelect={() => setConfirm('cancel')}>
+                    <CircleX /> Cancel schedule
+                  </DropdownMenuItem>
+                )}
+                {life !== 'cancelled' && life !== 'expired' && <DropdownMenuSeparator />}
+                <DropdownMenuItem destructive onSelect={() => setConfirm('delete')}>
+                  <Trash2 /> Delete
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </SheetFooter>
         </SheetContent>
       </Sheet>

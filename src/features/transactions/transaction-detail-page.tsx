@@ -13,6 +13,7 @@ import { db } from '@/db/db'
 import { useTransaction } from '@/features/data/queries'
 import { useRefData } from '@/features/data/ref-data'
 import { formatDate, formatTime } from '@/lib/dates'
+import { runAction } from '@/lib/report-error'
 import { cn } from '@/lib/utils'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { deleteTransaction, restoreTransaction } from './api'
@@ -75,7 +76,7 @@ export function TransactionDetailPage() {
     const removed = await deleteTransaction(tx.id)
     void navigate({ to: '/transactions', replace: true })
     if (removed) {
-      toast('Transaction deleted', { action: { label: 'Undo', onClick: () => void restoreTransaction(removed) } })
+      toast('Transaction deleted', { action: { label: 'Undo', onClick: () => runAction(() => restoreTransaction(removed)) } })
     }
   }
 
@@ -187,7 +188,7 @@ export function TransactionDetailPage() {
         }
         confirmLabel="Delete"
         destructive
-        onConfirm={() => void onDelete()}
+        onConfirm={onDelete}
       />
     </Page>
   )

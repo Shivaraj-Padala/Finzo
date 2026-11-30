@@ -54,6 +54,8 @@ export type ColorKey = (typeof COLOR_KEYS)[number]
 // ---------- primitives ----------
 
 const id = z.string().min(1)
+export const MAX_TAG_LENGTH = 30
+export const MAX_TAGS = 10
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid date')
 export const isoDateTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Invalid date')
 const timestamp = z.number().int().nonnegative()
@@ -125,7 +127,8 @@ export const transactionSchema = z.object({
   /** Destination account for transfers (e.g. credit card bill payment). */
   toAccountId: z.string().nullable(),
   notes: z.string().max(500),
-  tags: z.array(z.string().max(30)),
+  /** Up to MAX_TAG_LENGTH chars each. Older versions didn't enforce it, so longer tags are trimmed on restore. */
+  tags: z.array(z.string().transform((t) => t.slice(0, MAX_TAG_LENGTH))),
   /** Links to the schedule this transaction settles, if any. */
   recurringId: z.string().nullable(),
   loanId: z.string().nullable(),
@@ -144,7 +147,8 @@ export const recurringSchema = z.object({
   isVariable: z.boolean(),
   categoryId: z.string().nullable(),
   frequency: z.enum(FREQUENCIES),
-  customEvery: z.number().int().min(1).max(365),
+  /** 1–365. Older versions could store an out-of-range value for non-custom schedules; restore clamps it. */
+  customEvery: z.number().int().transform((n) => Math.min(365, Math.max(1, n))),
   customUnit: z.enum(CUSTOM_UNITS),
   startDate: isoDate,
   /** First due date the schedule is generated from (the "next due date" when created). */
@@ -249,7 +253,8 @@ export type GoalContribution = z.infer<typeof goalContributionSchema>
 
 export const settingsSchema = z.object({
   id: z.literal('app'),
-  currency: z.string().length(3),
+  /** ISO 4217 code; anything else would break number formatting app-wide. */
+  currency: z.string().regex(/^[A-Z]{3}$/),
   name: z.string().max(40),
   remindersEnabled: z.boolean(),
   createdAt: timestamp,

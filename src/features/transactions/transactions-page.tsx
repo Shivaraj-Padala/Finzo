@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, ChevronRight, ListFilter, ReceiptText, Search, SearchX, X } from 'lucide-react'
-import { EmptyState, Page, PageHeader } from '@/components/shared/page'
+import { EmptyState, MonthSwitcher, Page, PageHeader } from '@/components/shared/page'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -13,7 +13,7 @@ import type { Transaction } from '@/db/schema'
 import { useTransactionsBetween } from '@/features/data/queries'
 import { useRefData } from '@/features/data/ref-data'
 import { summarize } from '@/features/insights/stats'
-import { addDays, addMonthKey, currentMonthKey, formatDate, formatMonth, monthBounds } from '@/lib/dates'
+import { addDays, currentMonthKey, formatDate, formatMonth, monthBounds } from '@/lib/dates'
 import { cn, groupBy } from '@/lib/utils'
 import type { TransactionsSearch } from './search'
 import { GroupedTransactionList, TransactionListSkeleton, TransactionRow } from './transaction-row'
@@ -46,7 +46,15 @@ export function TransactionsPage() {
   const [filtersOpen, setFiltersOpen] = React.useState(false)
   const [limit, setLimit] = React.useState(PAGE_SIZE)
   const [query, setQuery] = React.useState(search.q ?? '')
+  const [syncedQ, setSyncedQ] = React.useState(search.q)
   const deferredQuery = React.useDeferredValue(query)
+  const debounce = React.useRef<number | undefined>(undefined)
+
+  // When ?q= changes from outside (nav link, back button), the URL wins over the search box.
+  if (search.q !== syncedQ) {
+    setSyncedQ(search.q)
+    setQuery(search.q ?? '')
+  }
 
   const update = React.useCallback(
     (patch: Partial<TransactionsSearch>) => {
@@ -56,13 +64,13 @@ export function TransactionsPage() {
     [navigate],
   )
 
-  // Keep ?q= in sync (debounced) so searches survive navigation and are shareable.
-  React.useEffect(() => {
-    const t = window.setTimeout(() => {
-      if ((search.q ?? '') !== query) update({ q: query || undefined })
-    }, 300)
-    return () => window.clearTimeout(t)
-  }, [query, search.q, update])
+  // Mirror typing into ?q= (debounced) so searches survive navigation and are shareable.
+  const onQueryChange = (value: string) => {
+    setQuery(value)
+    window.clearTimeout(debounce.current)
+    debounce.current = window.setTimeout(() => update({ q: value || undefined }), 300)
+  }
+  React.useEffect(() => () => window.clearTimeout(debounce.current), [])
 
   const range = rangeFor(search)
   const txs = useTransactionsBetween(range.from, range.to)
@@ -138,7 +146,7 @@ export function TransactionsPage() {
             type="search"
             placeholder="Search title, notes, tags, amount…"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => onQueryChange(e.target.value)}
             className="h-11 rounded-2xl pl-10"
             aria-label="Search transactions"
           />
@@ -261,23 +269,12 @@ function SummaryCell({ label, value, className }: { label: string; value: string
 function PeriodNavigator({ search, update }: { search: TransactionsSearch; update: (p: Partial<TransactionsSearch>) => void }) {
   const period = search.period ?? 'month'
   if (period === 'month') {
-    const m = search.month ?? currentMonthKey()
-    return (
-      <div className="flex items-center gap-0.5 rounded-xl border bg-card p-0.5">
-        <Button variant="ghost" size="icon-sm" aria-label="Previous month" onClick={() => update({ month: addMonthKey(m, -1) })}>
-          <ChevronLeft />
-        </Button>
-        <span className="min-w-[5.5rem] text-center text-[13px] font-semibold">{formatMonth(m, 'short')}</span>
-        <Button variant="ghost" size="icon-sm" aria-label="Next month" onClick={() => update({ month: addMonthKey(m, 1) })}>
-          <ChevronRight />
-        </Button>
-      </div>
-    )
+    return <MonthSwitcher value={search.month ?? currentMonthKey()} onChange={(month) => update({ month })} max={null} />
   }
   if (period === 'year') {
     const y = Number(search.year ?? currentMonthKey().slice(0, 4))
     return (
-      <div className="flex items-center gap-0.5 rounded-xl border bg-card p-0.5">
+      <div className="flex items-center gap-0.5 rounded-xl border bg-card p-0.5 shadow-xs">
         <Button variant="ghost" size="icon-sm" aria-label="Previous year" onClick={() => update({ year: String(y - 1) })}>
           <ChevronLeft />
         </Button>
@@ -333,7 +330,12 @@ function YearOverview({ transactions, onPick }: { transactions: Transaction[]; o
             const s = summarize(byMonth.get(m) ?? [])
             return (
               <tr key={m} className="cursor-pointer border-b last:border-0 hover:bg-accent/50" onClick={() => onPick(m)}>
-                <td className="px-4 py-2.5 font-medium">{formatMonth(m, 'short', false)}</td>
+                <td className="px-4 py-2.5 font-medium">
+                  {/* Keyboard access; mouse clicks anywhere on the row bubble to the row handler. */}
+                  <button type="button" className="rounded-md text-left" aria-label={`Show ${formatMonth(m)}`}>
+                    {formatMonth(m, 'short', false)}
+                  </button>
+                </td>
                 <td className="px-2 py-2.5 text-right text-income tabular-nums">{money.compact(s.income)}</td>
                 <td className="px-2 py-2.5 text-right tabular-nums">{money.compact(s.expense)}</td>
                 <td className={cn('px-4 py-2.5 text-right font-semibold tabular-nums', s.net >= 0 ? 'text-income' : 'text-expense')}>

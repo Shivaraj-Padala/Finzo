@@ -4,12 +4,14 @@ import { toast } from 'sonner'
 import { z } from 'zod'
 import { submitHandler, useAppForm } from '@/components/form/form'
 import { amountString, dateString, emptyToNull, optionalAmountString } from '@/components/form/validators'
-import { ACCOUNT_TYPE_ICONS, LOAN_TYPE_LABELS, PAYMENT_METHOD_ICONS } from '@/components/shared/icons'
+import { LOAN_TYPE_LABELS } from '@/components/shared/icons'
+import { accountOptions, methodOptions } from '@/components/shared/picker-options'
 import { Button } from '@/components/ui/button'
+import { Disclosure } from '@/components/ui/disclosure'
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { LOAN_TYPES, type Loan } from '@/db/schema'
 import { useRefData } from '@/features/data/ref-data'
-import { REMINDER_OPTIONS } from '@/features/recurring/recurring-form'
+import { reminderOptions } from '@/features/recurring/schedule'
 import { addMonths, monthsBetween, todayISO } from '@/lib/dates'
 import { amountToInput, parseAmount } from '@/lib/utils'
 import { saveLoan } from './api'
@@ -134,19 +136,6 @@ function LoanForm({ loan, onDone }: { loan?: Loan; onDone: () => void }) {
     if (!emiTouched && calculated) form.setFieldValue('emiAmount', amountToInput(calculated))
   }, [calculated, emiTouched, form])
 
-  const accountOptions = accounts
-    .filter((a) => !a.archived)
-    .map((a) => {
-      const Icon = ACCOUNT_TYPE_ICONS[a.type]
-      return { value: a.id, label: a.name, icon: <Icon className="size-4 text-muted-foreground" /> }
-    })
-  const methodOptions = paymentMethods
-    .filter((m) => !m.archived)
-    .map((m) => {
-      const Icon = PAYMENT_METHOD_ICONS[m.kind]
-      return { value: m.id, label: m.name, icon: <Icon className="size-4 text-muted-foreground" /> }
-    })
-
   return (
     <form onSubmit={submitHandler(form)} className="flex min-h-0 flex-1 flex-col" noValidate>
       <SheetHeader>
@@ -220,12 +209,18 @@ function LoanForm({ loan, onDone }: { loan?: Loan; onDone: () => void }) {
             )}
           </form.AppField>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <form.AppField name="accountId">{(field) => <field.SelectField label="Paid from" options={accountOptions} noneLabel="Not set" />}</form.AppField>
-          <form.AppField name="paymentMethodId">{(field) => <field.SelectField label="Method" options={methodOptions} noneLabel="Not set" />}</form.AppField>
-        </div>
-        <form.AppField name="reminderDays">{(field) => <field.SelectField label="EMI reminder" options={REMINDER_OPTIONS} />}</form.AppField>
-        <form.AppField name="notes">{(field) => <field.TextareaField label="Notes" placeholder="Loan account number, terms…" rows={2} />}</form.AppField>
+        <form.AppField name="reminderDays">{(field) => <field.SelectField label="EMI reminder" options={reminderOptions(loan?.reminderDays)} />}</form.AppField>
+        <Disclosure summary="More options" hint="Account, method, notes">
+          <div className="grid grid-cols-2 gap-3">
+            <form.AppField name="accountId">
+              {(field) => <field.SelectField label="Paid from" options={accountOptions(accounts, [loan?.accountId])} noneLabel="Not set" />}
+            </form.AppField>
+            <form.AppField name="paymentMethodId">
+              {(field) => <field.SelectField label="Method" options={methodOptions(paymentMethods, [loan?.paymentMethodId])} noneLabel="Not set" />}
+            </form.AppField>
+          </div>
+          <form.AppField name="notes">{(field) => <field.TextareaField label="Notes" placeholder="Lender reference, terms…" rows={2} />}</form.AppField>
+        </Disclosure>
       </SheetBody>
       <SheetFooter>
         <form.AppForm>

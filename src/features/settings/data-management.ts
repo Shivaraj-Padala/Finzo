@@ -1,8 +1,8 @@
 import { ALL_TABLES, db, seedDefaults } from '@/db/db'
 import { CASH_ACCOUNT_ID } from '@/db/defaults'
+import { parseBackup } from '@/db/backup'
 import {
   BACKUP_VERSION,
-  backupSchema,
   type Account,
   type Backup,
   type Budget,
@@ -15,6 +15,7 @@ import {
   type Transaction,
 } from '@/db/schema'
 import { balanceAfter, calcEmi, installmentDueDate } from '@/features/loans/loan-math'
+import { emiTitle } from '@/features/plans/api'
 import { dueDatesBetween } from '@/features/recurring/schedule'
 import { addDays, addMonthKey, addMonths, monthEnd, monthsBetween, todayISO } from '@/lib/dates'
 import { round2, uid } from '@/lib/utils'
@@ -46,19 +47,9 @@ export async function exportBackup(): Promise<string> {
 }
 
 export async function importBackup(json: string): Promise<{ transactions: number }> {
-  let raw: unknown
-  try {
-    raw = JSON.parse(json)
-  } catch {
-    throw new Error('This file is not valid JSON.')
-  }
-  const parsed = backupSchema.safeParse(raw)
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]
-    throw new Error(`This doesn't look like a Finzo backup (${issue?.path.join('.') || 'root'}: ${issue?.message}).`)
-  }
-  await replaceAll(parsed.data.data)
-  return { transactions: parsed.data.data.transactions.length }
+  const data = parseBackup(json)
+  await replaceAll(data)
+  return { transactions: data.transactions.length }
 }
 
 async function replaceAll(data: Backup['data']) {
@@ -274,7 +265,7 @@ export async function loadSampleData() {
       const t = tx({
         type: 'expense',
         amount: loan.emiAmount,
-        title: `${loan.name} EMI`,
+        title: emiTitle(loan.name),
         date: `${due}T08:00`,
         categoryId: 'cat-emi',
         accountId: loan.accountId,

@@ -32,7 +32,9 @@ import { Segmented } from '@/components/ui/segmented'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useRefData } from '@/features/data/ref-data'
 import { useTheme, type ThemePreference } from '@/features/theme/theme-provider'
+import { MAX_BACKUP_BYTES } from '@/db/backup'
 import { todayISO } from '@/lib/dates'
+import { reportError, runAction } from '@/lib/report-error'
 import { CURRENCIES } from '@/lib/money'
 import { downloadFile } from '@/lib/utils'
 import { exportBackup, importBackup, loadSampleData, resetAllData, updateSettings } from './data-management'
@@ -43,6 +45,12 @@ export function MorePage() {
   const online = useOnlineStatus()
   const { canInstall, install, standalone, isIos } = useInstallPrompt()
   const [name, setName] = React.useState(settings.name)
+  const [syncedName, setSyncedName] = React.useState(settings.name)
+  // Keep the field in step with stored settings (e.g. after a restore), so blurring never writes a stale name back.
+  if (settings.name !== syncedName) {
+    setSyncedName(settings.name)
+    setName(settings.name)
+  }
   const [confirm, setConfirm] = React.useState<'sample' | 'erase' | 'import' | null>(null)
   const [pendingImport, setPendingImport] = React.useState<string | null>(null)
   const [persisted, setPersisted] = React.useState<boolean | null>(null)
@@ -54,7 +62,11 @@ export function MorePage() {
 
   const saveName = () => {
     const trimmed = name.trim().slice(0, 40)
-    if (trimmed !== settings.name) void updateSettings({ name: trimmed }).then(() => toast.success('Name saved'))
+    if (trimmed === settings.name) return
+    runAction(async () => {
+      await updateSettings({ name: trimmed })
+      toast.success('Name saved')
+    })
   }
 
   const toggleReminders = async (enabled: boolean) => {
@@ -123,7 +135,15 @@ export function MorePage() {
             <p className="text-[15px] font-medium">Currency</p>
             <p className="text-[12.5px] text-muted-foreground">Used to display all amounts</p>
           </div>
-          <Select value={settings.currency} onValueChange={(v) => void updateSettings({ currency: v }).then(() => toast.success(`Currency set to ${v}`))}>
+          <Select
+            value={settings.currency}
+            onValueChange={(v) =>
+              runAction(async () => {
+                await updateSettings({ currency: v })
+                toast.success(`Currency set to ${v}`)
+              })
+            }
+          >
             <SelectTrigger className="w-40" aria-label="Currency">
               <SelectValue />
             </SelectTrigger>
@@ -144,7 +164,7 @@ export function MorePage() {
               <p className="text-[12.5px] text-muted-foreground">On-device notification when bills, EMIs or card dues need attention</p>
             </div>
           </div>
-          <Switch checked={settings.remindersEnabled} onCheckedChange={(v) => void toggleReminders(v)} aria-label="Payment reminders" />
+          <Switch checked={settings.remindersEnabled} onCheckedChange={(v) => runAction(() => toggleReminders(v))} aria-label="Payment reminders" />
         </div>
       </Card>
 
@@ -153,12 +173,14 @@ export function MorePage() {
         <ActionRow
           icon={Download}
           title="Export backup"
-          hint="Download everything as a JSON file"
-          onClick={async () => {
-            const json = await exportBackup()
-            downloadFile(`finzo-backup-${todayISO()}.json`, json)
-            toast.success('Backup downloaded')
-          }}
+          hint="A JSON file of everything — it isn't encrypted, so keep it somewhere private"
+          onClick={() =>
+            runAction(async () => {
+              const json = await exportBackup()
+              downloadFile(`finzo-backup-${todayISO()}.json`, json)
+              toast.success('Backup downloaded')
+            }, "Couldn't create the backup. Please try again.")
+          }
         />
         <ActionRow icon={Upload} title="Restore from backup" hint="Replaces current data with a backup file" onClick={() => fileRef.current?.click()} />
         <ActionRow icon={Sparkles} title="Load sample data" hint="Explore Finzo with a realistic example household" onClick={() => setConfirm('sample')} />
@@ -169,12 +191,18 @@ export function MorePage() {
         type="file"
         accept="application/json,.json"
         className="hidden"
-        onChange={async (e) => {
+        onChange={(e) => {
           const file = e.target.files?.[0]
           e.target.value = ''
           if (!file) return
-          setPendingImport(await file.text())
-          setConfirm('import')
+          if (file.size > MAX_BACKUP_BYTES) {
+            toast.error('This file is too large to be a Finzo backup.')
+            return
+          }
+          runAction(async () => {
+            setPendingImport(await file.text())
+            setConfirm('import')
+          }, "Couldn't read that file.")
         }}
       />
 
@@ -261,7 +289,8 @@ export function MorePage() {
             const { transactions } = await importBackup(pendingImport)
             toast.success(`Backup restored — ${transactions} transactions`)
           } catch (err) {
-            toast.error(err instanceof Error ? err.message : 'Could not restore this backup')
+            // Validation problems are explained; anything else is generic. Nothing was changed either way.
+            reportError(err, "Couldn't restore this backup. Your current data hasn't been changed.")
           } finally {
             setPendingImport(null)
           }
@@ -306,7 +335,7 @@ function ActionRow({
   icon: LucideIcon
   title: string
   hint: string
-  onClick: () => void
+  onClick: () => unknown
   destructive?: boolean
 }) {
   return (
