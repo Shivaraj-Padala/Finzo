@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { useTheme, type ThemePreference } from '@/features/theme/theme-provider'
 import { useTransactionSheet } from '@/features/transactions/transaction-sheet'
 import { cn } from '@/lib/utils'
-import { Logo } from './logo'
+import { Wordmark } from './logo'
 
 interface NavItem {
   to: '/' | '/transactions' | '/insights' | '/plans' | '/more'
@@ -123,9 +123,8 @@ export function Sidebar() {
         collapsed ? 'w-[76px] px-3' : 'w-64 px-4',
       )}
     >
-      <Link to="/" className={cn('mb-6 flex items-center gap-2.5', collapsed ? 'justify-center' : 'px-1.5')}>
-        <Logo className="size-9" />
-        {!collapsed && <span className="text-lg font-bold tracking-tight">Finzo</span>}
+      <Link to="/" aria-label="Finzo home" className={cn('mb-6 flex items-center', collapsed ? 'justify-center' : 'px-1.5')}>
+        <Wordmark collapsed={collapsed} />
       </Link>
 
       <Button
